@@ -1,0 +1,4 @@
+{
+  "description": "Token Discipline terminal mascot and local controls",
+  "modules": ["./register.ts"]
+}
