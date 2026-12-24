@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
-import { CASTS, whipRows } from '../hooks/whip.ts'
+import { CASTS, WHIP_END, whipRows } from '../hooks/whip.ts'
 import { nextWorkPhase, workFrame } from '../hooks/work.ts'
 import {
-  ACTOR, FRAME_COUNT, FRAME_MS, IMPACT, LANE, REACTIONS, VOICES,
+  ACTOR, FRAME_COUNT, FRAME_MS, IMPACT, LANE, QUIPS, REACTIONS, VOICES,
   holdFrames, scene, createStrikePicker, type Strike,
 } from '../hooks/animation.ts'
 
@@ -12,24 +12,24 @@ const first = ordered()
 const frames = Array.from({ length: FRAME_COUNT }, (_, i) => i)
 
 test('a strike picks the pose, sound, punchline and cast independently', () => {
-  const rolls = [0, 0.999, 0.25, 0.6]
+  const rolls = [0, 0.999, 0.1, 0.6]
   const next = createStrikePicker(() => rolls.shift()!)
   expect(next()).toEqual({
     frame: 0, reaction: 'jump', voice: 'boing', quip: 'FASTER?!', cast: 'corkscrew',
   })
-  const choices = Array.from({ length: 10 }, createStrikePicker(() => 0))
+  const choices = Array.from({ length: QUIPS.length }, createStrikePicker(() => 0))
   expect([...new Set(choices.map(s => s.reaction))]).toEqual(REACTIONS)
   expect([...new Set(choices.map(s => s.voice))]).toEqual(VOICES)
   expect([...new Set(choices.map(s => s.cast))]).toEqual(CASTS)
-  expect(new Set(choices.map(s => s.quip)).size).toBe(10)
+  expect(new Set(choices.map(s => s.quip)).size).toBe(QUIPS.length)
   for (const strike of choices) {
-    expect(scene('idle', 0, { ...strike, frame: IMPACT }).bubble.length).toBeLessThanOrEqual(LANE)
+    expect(scene('idle', 0, { ...strike, frame: IMPACT }).bubble.length).toBeLessThanOrEqual(18)
   }
 })
 
 test('no strike displays a number in any reaction or speech bubble', () => {
   const next = createStrikePicker(() => 0)
-  for (const strike of Array.from({ length: 10 }, next)) {
+  for (const strike of Array.from({ length: QUIPS.length }, next)) {
     for (const frame of frames) {
       const shot = scene('idle', 0, { ...strike, frame })
       const text = [shot.bubble, shot.caption, shot.compact, ...shot.actor, ...shot.rope].join('')
@@ -43,7 +43,7 @@ test('every motion, voice, pose and quip gets a turn without back-to-back repeat
     const strikes = Array.from({ length: 40 }, createStrikePicker(() => roll))
     for (const field of ['cast', 'voice', 'reaction', 'quip'] as const) {
       const values = strikes.map(s => s[field])
-      const size = { cast: CASTS.length, voice: VOICES.length, reaction: REACTIONS.length, quip: 10 }[field]
+      const size = { cast: CASTS.length, voice: VOICES.length, reaction: REACTIONS.length, quip: QUIPS.length }[field]
       for (let i = 0; i < values.length; i += size) {
         expect(new Set(values.slice(i, i + size)).size).toBe(size)
         if (i) expect(values[i]).not.toBe(values[i - 1])
@@ -69,16 +69,40 @@ test('the whip extends, touches the actor exactly once, then retracts', () => {
   expect(reach[FRAME_COUNT - 1]).toBe(0)
   for (const i of frames) {
     if (i !== IMPACT) expect(reach[i]).toBeLessThan(LANE)
-    if (i < IMPACT) {
-      expect(shots[i]!.actor).toEqual(scene('idle', 0).actor)
-      expect(shots[i]!.work).toBeUndefined()
+    if (i < IMPACT || i >= WHIP_END) {
       expect(shots[i]!.bubble).toBe('')
     } else {
       expect(shots[i]!.rope[0]).toBe('')
+      expect(shots[i]!.work).toBeUndefined()
       expect(shots[i]!.actor).not.toEqual(scene('busy', 1).actor)
       expect(shots[i]!.bubble).toContain(first.quip)
       expect(shots[i]!.compact).toBe('>O<')
     }
+  }
+})
+
+test('the monitor, keys and paws fold away and return around the same paused code', () => {
+  for (const width of [18, LANE]) {
+    const shots = frames.map(frame => scene('busy', 4, { ...first, frame }, width))
+    expect(shots[0]!.actor).toEqual(scene('busy', 4).actor)
+    expect(shots[0]!.rope.join('')).toBe('')
+    expect(shots.slice(0, 7).map(s => s.monitor)).toEqual([16, 16, 14, 10, 6, 2, 0])
+    expect(shots.slice(WHIP_END).map(s => s.monitor)).toEqual([0, 2, 6, 10, 14, 16])
+    expect(new Set(shots.slice(0, 6).map(s => s.actor[2])).size).toBe(5)
+    for (const [frame, shot] of shots.entries()) {
+      if (shot.work) expect(shot.work.code).toBe(workFrame(4).code)
+      for (const row of shot.rope) expect(row.length + shot.monitor).toBeLessThanOrEqual(width)
+      expect(holdFrames({ ...first, frame }, true)).toBe(1)
+    }
+  }
+})
+
+test('a turn ending in the wind-up preserves the outgoing frame and leaves the desk closed', () => {
+  const from = { mood: 'busy', phase: 4, proximity: 2 } as const
+  for (const frame of frames) {
+    const shot = scene('done', 0, { ...first, frame, from })
+    if (frame < 6) expect(shot.work).toEqual(workFrame(4))
+    else expect(shot.work).toBeUndefined()
   }
 })
 
@@ -127,7 +151,8 @@ test('work types in bursts with both paws, corrects a typo and pauses to blink',
       expect(frame.key).toBeLessThanOrEqual(6)
       keys.add(frame.key)
       code.push(frame.code)
-      expect(shot.actor[1]).toBe(frame.key < 3 ? '▗▟█████▛▘' : '▝▜█████▙▖')
+      expect(shot.actor[1]).toBe(frame.secondKey !== undefined ? '▗▟█████▙▖' :
+        frame.key < 3 ? '▗▟█████▛▘' : '▝▜█████▙▖')
     }
     if (frame.blink) {
       expect(frame.key).toBe(null)
@@ -135,7 +160,7 @@ test('work types in bursts with both paws, corrects a typo and pauses to blink',
       blinks++
     }
     phase = nextWorkPhase(phase)
-    expect(phase).toBeLessThan(150)
+    expect(phase).toBeLessThan(1000)
   } while (phase)
   expect(keys.size).toBeGreaterThan(3)
   expect(blinks).toBeGreaterThan(0)

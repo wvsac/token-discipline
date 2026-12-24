@@ -1,6 +1,6 @@
 {
   "name": "token-discipline",
-  "version": "1.3.1",
+  "version": "1.5.0",
   "network": { "hosts": [] },
   "description": "A tiny orange terminal pet with a dramatic response to /whip. Purely cosmetic.",
   "author": { "name": "Token Discipline contributors" }

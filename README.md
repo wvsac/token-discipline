@@ -1,16 +1,10 @@
 # Token Discipline
 
-Click the **orange mascot** above the Claude Code prompt to crack the whip. It can jump, shake, flatten, panic or faint. The first four swings show all four moves in random order. Each lands with a crack and a cartoon reaction. Productivity gains remain unconfirmed.
+Move the mouse toward the **orange mascot** above the Claude Code prompt. It glances over, raises its paws and tries to negotiate. Click the mascot to crack the whip. Each swing lands with a crack and a cartoon reaction. Productivity gains remain unconfirmed.
 
-```text
-        ╭─ working ────╮  ▐▛███▜▌
-        │ › fix(bug)▏  │ ▝▜█████▛▘
-        ╰──────────────╯ ▐⠿⠿⠿⠿⠿⠿⠿▌
-──────────────────────────────────
-❯
-```
+![The mascot types brew(java), flips at the crack of the whip, dances and mimics someone typing Coffee? by tapping out me too!](assets/preview.gif)
 
-[Watch the 19-second preview with sound](preview.mp4). It uses the mod's actual frames and all five sounds with a simulated terminal prompt.
+[Watch the 24-second preview with all five sounds](preview.mp4). Both previews use the mod's actual animation frames with a simulated terminal prompt and pointer.
 
 The nine-column mascot uses the supplied Claude Code terminal drawing. The four short legs use [Unicode upper sextants](https://www.unicode.org/Public/UCD/latest/charts/nameslist/1fb00/) to fill just the top third of a cell. If you see missing glyphs, use a terminal or font that supports U+1FB00 and U+1FB01. The orange body and dark expression colors come from the [supplied SVG](assets/mascot-open.svg) by [leeorlandi](https://github.com/leeorlandi/claude-code-mascot/blob/cee15244c077e65f9968d6e1dd03342a5375237a/assets/mascot-open.svg). The mod never fetches an image.
 
@@ -28,7 +22,7 @@ In another project you can pass the absolute path to this directory instead. The
 
 ### macOS on Apple Silicon
 
-Use Ghostty with a monospaced font that includes Braille and block characters. Ghostty draws the leg characters using its built-in sprites. Claude Code's native audio API uses the macOS player. No Homebrew audio packages or desktop accessibility permissions are needed. Run `/tui fullscreen` in Claude Code if you want mouse clicks and fullscreen rendering is off.
+Use Ghostty with a monospaced font that includes Braille and block characters. Ghostty draws the leg characters using its built-in sprites. Claude Code's native audio API uses the macOS player. No Homebrew audio packages or desktop accessibility permissions are needed. Run `/tui fullscreen` in Claude Code for the floating mascot and mouse controls.
 
 ### Ubuntu on Wayland
 
@@ -42,8 +36,8 @@ One working player is enough. On a PipeWire desktop without either, install `sud
 
 ## Controls
 
-* **Mouse** — click the **mascot itself** in Claude Code's fullscreen terminal. Its head, body and little keyboard are one target. The code display beside it is decorative. In the compact layout, click the small face.
-* **Keyboard** — press **Ctrl+X**, then **Tab** to focus the band. With other panes open, cycle to the band. Press **w** to strike. **Esc** returns focus to the prompt. Typing `w` in the prompt still types a letter.
+* **Mouse** — in Claude Code's fullscreen terminal, move through the three rows just left of the mascot to get a reaction. Hovering is silent. Click the **mascot itself** to strike. Its head, body and little keyboard are one target. Clicking the code display leaves it alone. In the compact layout, click the small face.
+* **Keyboard** — use `/whip` in fullscreen. The floating mascot leaves keyboard focus in the prompt. Outside fullscreen, press **Ctrl+X**, then **Tab** to focus the band, then **w** to strike. **Esc** returns focus to the prompt.
 * **Slash command** — enter `/whip` even while Claude is working. This is a local, immediate command. It returns no transcript text or model context. Settings and help appear as toasts.
 
 | Command | Effect |
@@ -52,15 +46,21 @@ One working player is enough. On a PipeWire desktop without either, install `sud
 | `/whip off`, `/whip on`, `/whip toggle` | Hide or show the mascot. Starts on. Turning off cancels a pending hit. |
 | `/whip mute`, `/whip unmute` | Silence or restore future hits. Starts unmuted. |
 | `/whip volume 25` | Set an integer from 0 to 100. Default 35. Zero is silent. Volume and mute are independent. |
-| `/whip key k` | Change the focused mascot's shortcut to one letter from a to z. Default w. |
+| `/whip key k` | Change the focused band's shortcut outside fullscreen. Choose a letter from a to z. Default w. |
 | `/whip status` | Show the enabled state, audio settings and shortcut. |
 | `/whip help` | List the controls. Invalid input also shows help and leaves settings unchanged. |
 
-Each swing takes 1.5 seconds. The overhead swing curls behind the handle, the underhand scoop flicks upward, the corkscrew unrolls a loop, and the double wave sends two crests down the lash. Motions, expressions, sounds and one-liners shuffle independently. Each set plays through before repeating.
+Each swing takes 1.5 seconds. The overhead swing curls behind the handle, the underhand scoop flicks upward, the corkscrew unrolls a loop, and the double wave sends two crests down the lash. Four motions, ten reactions, five sounds and twenty one-liners shuffle independently. Each set plays through before repeating. The mascot can even flip upside down, hide behind a box or bounce on springs.
 
-The mascot blinks on break. While Claude works it types on a tiny keyboard, pauses to think and occasionally corrects a typo. All snippets are fictional and silent. They come from the mod and stay inside its drawing. A strike pauses typing and the mascot resumes where it left off.
+**Copycat** kicks in when you type a prompt. The mascot peeks over, taps a little behind you and erases a letter when you backspace. It types its own lines like `me too!` and `i can type`. Pause for about a second and it goes back to what it was doing. A paste counts as one beat.
 
-A waiting caption means Claude needs input. A completed main turn earns a brief celebration, and a failed or refused turn gets a dazed expression.
+On break the mascot blinks, looks around, waves or nods off. While Claude works, it acts out six tiny coding stories with 36 lines, from `brew(java)` to `git blame` and `itWasMe()`. Each work session starts with a different story from the one last on screen. Watch for typos, backspaces, thinking pauses and the occasional two-paw smash. All snippets are fictional and silent. They stay inside the drawing.
+
+Click during typing to see the keys drop and the display fold shut over 300 ms. The desk opens again over the last 300 ms of the swing. If Claude is still working, the mascot resumes at the same letter. The visual pause never pauses Claude.
+
+After a successful turn, the mascot raises its paws, takes a bow, dances or hops for joy. Each gesture has five lines, from `TA-DA!` to `TOKEN TANGO!` and `I TAKE TIPS`. All 20 appear before any repeats. Celebrations last 2.3 seconds and stay silent.
+
+A waiting caption means Claude needs input. A failed or refused turn gets a dazed expression.
 
 ## Keep it installed
 
@@ -97,12 +97,13 @@ For a standalone installation, move the `token-discipline` folder out of the ski
 
 ## How it works and where it stops
 
-* **Layout** — the [AbovePrompt render site](https://code.claude.com/docs/en/plugins/mods/interface) reserves its own space. The mod uses right-aligned `Box`, `Text` and `Button` elements. Claude Code applies terminal colors and handles resize. There are no direct cursor moves or writes to stdout. The full animation occupies 34 columns and three rows. The arc narrows to fit down to 28 columns. With fewer than 28 available columns, three available rows or 16 viewport rows it switches to one line. Fewer than five cells or a survey hides the mascot.
-* **Focus** — `Ctrl+X` then `Ctrl+A` collapses or expands the band. A collapsed band pauses the animation. Dialogs can cover it. The mod cannot force it open. It uses focused letter shortcuts because a bare digit can intercept an empty prompt. There is no global key hook.
+* **Fullscreen** — a zero-width [BesidePrompt cell](https://code.claude.com/docs/en/plugins/mods/interface) anchors the 34 × 3 drawing above the right edge of the prompt. This leaves the input its full width and adds no collapse button. The mascot looks for free cells using Claude Code's layout information, which can lag during streaming or scrolling. It shrinks to one row in tight spaces and hides if fewer than five clear cells remain. Claude Code can hide the float during questions, menus and dialogs.
+* **Outside fullscreen** — the fallback uses `AbovePrompt`. Claude Code draws its own `[-]` beside that band, including when another mod opens it. `Ctrl+X` then `Ctrl+A` collapses or expands the band. There is no global key hook.
 * **Motion** — a rigid grip swings back and casts forward. The overhead and scoop motions use a narrowing pulse on a curved path. The corkscrew and double wave use oscillating control points. Catmull–Rom splines smooth the strand between them. After contact the loose end dips, curls and draws back. The curve is sampled onto a 2 × 4 Braille dot grid in each cell. The handle uses solid block glyphs. A narrow terminal scales the same motion to one row.
-* **Timing** — `$.clock.after` schedules a 50 ms step, targeting 20 FPS during a strike. The mod holds repeated poses without extra redraws and blinks after 3.6 seconds of rest. Typing uses 100–250 ms keystrokes with pauses between bursts. A single animation timer handles all three states. The [host redraw limits](https://code.claude.com/docs/en/plugins/mods/reference#limits) allow up to 30 redraws per second in the expanded terminal band and can coalesce updates under load.
+* **Pointer** — in the three-row layout, the mascot reacts within 16 columns to its left. The nearest six columns trigger a startled look. A direct hover reveals a quip. The fullscreen client handles movement locally and sends only a strike request for a left press on the mascot.
+* **Timing** — the target is 20 FPS during a strike. Fullscreen schedules motion in 100 ms steps and fills the intermediate poses on the client's frame clock. The band uses 50 ms steps. The [host redraw limits](https://code.claude.com/docs/en/plugins/mods/reference#limits) can coalesce updates under load. Typing uses 100–300 ms keystrokes with pauses between bursts.
 * **Sound** — the flinch and playback dispatch share the 600 ms impact tick. Audio startup latency depends on the device. Each WAV pairs a distinct crack with a synthesized yip, giggle, woo-hoo, hiccup laugh or springy squeak. No sampled cartoon audio is used. Linux terminals skip the native player, so the mod runs a fixed local executable with separate arguments, a timeout and no terminal takeover. Playback is asynchronous. A clip already underway may finish after mute. Hosted or remote workspaces skip playback.
-* **Privacy** — the mod makes no network, telemetry or model calls. It registers no tools and reads no prompt or response content. It observes session status and main-turn outcome and forwards lifecycle events unchanged. It never submits input, accepts permissions, cancels tools or changes Claude's speed. Claude Code's own network and telemetry settings remain under its control.
+* **Privacy** — the mod makes no network, telemetry or model calls. Claude Code supplies the draft in its `prompt.edit` event. Copycat forwards the original event immediately and uses only the edit positions and timing. It never reads, displays, saves or transmits your words. It never submits input, accepts permissions or cancels tools. Claude Code's own network and telemetry settings remain under its control.
 
 ## Development and verification
 
@@ -129,8 +130,9 @@ tsc -p .
 | --- | --- |
 | `.claude-plugin/plugin.json`, `hooks/hooks.json` | Manifest and module entry point |
 | `hooks/register.ts` | Lifecycle observers, local commands and timers |
+| `hooks/pet.ts`, `hooks/proximity.ts` | Fullscreen float, pointer handling and band fallback |
 | `hooks/actor.ts`, `hooks/work.ts`, `assets/mascot-open.svg` | Mascot poses, typing sequence and reference artwork |
-| `hooks/whip.ts`, `hooks/animation.ts`, `hooks/view.ts` | Spline motion, timing and responsive rendering |
+| `hooks/whip.ts`, `hooks/animation.ts`, `hooks/frame.ts`, `hooks/view.ts` | Spline motion, timing and shared terminal drawing |
 | `hooks/audio.ts`, `assets/*.wav` | Platform playback and five original mono PCM clips |
 | `hooks/settings.ts` | Input validation and versioned persistence |
 | `tests/`, `scripts/` | Offline tests, synthesis and device checks |
