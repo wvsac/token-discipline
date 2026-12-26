@@ -3,8 +3,9 @@ import { CASTS, WHIP_END, whipRows } from '../hooks/whip.ts'
 import { nextWorkPhase, workFrame } from '../hooks/work.ts'
 import {
   ACTOR, FRAME_COUNT, FRAME_MS, IMPACT, LANE, QUIPS, REACTIONS, VOICES,
-  holdFrames, scene, createStrikePicker, type Strike,
+  holdFrames, scene, createScreamPicker, createStrikePicker, type Strike,
 } from '../hooks/animation.ts'
+import { actShot } from '../hooks/acts.ts'
 
 const moods = ['idle', 'busy', 'permission', 'waiting', 'done', 'error'] as const
 const ordered = createStrikePicker(() => 0)
@@ -19,12 +20,24 @@ test('a strike picks the pose, sound, punchline and cast independently', () => {
   })
   const choices = Array.from({ length: QUIPS.length }, createStrikePicker(() => 0))
   expect([...new Set(choices.map(s => s.reaction))]).toEqual(REACTIONS)
-  expect([...new Set(choices.map(s => s.voice))]).toEqual(VOICES)
+  expect([...new Set(choices.map(s => s.voice))]).toEqual([...VOICES])
   expect([...new Set(choices.map(s => s.cast))]).toEqual(CASTS)
   expect(new Set(choices.map(s => s.quip)).size).toBe(QUIPS.length)
   for (const strike of choices) {
     expect(scene('idle', 0, { ...strike, frame: IMPACT }).bubble.length).toBeLessThanOrEqual(18)
   }
+})
+
+test('a scream joins its second half on the reel with just as much breath as the clip has left', () => {
+  const beats = (ms: number) => {
+    const { sequel } = createScreamPicker(() => 0, [{ voice: 'test', ms }])()
+    let count = 0
+    for (let at: number | undefined = sequel; at !== undefined; at = actShot(at).next) if (actShot(at).label) count++
+    return count
+  }
+  // The recoil of the whip covers the first 900 ms.
+  expect([700, 900, 1400, 1560, 2400].map(beats)).toEqual([0, 0, 5, 7, 15])
+  expect(beats(60000)).toBeLessThan(30)
 })
 
 test('no strike displays a number in any reaction or speech bubble', () => {
@@ -98,7 +111,7 @@ test('the monitor, keys and paws fold away and return around the same paused cod
 })
 
 test('a turn ending in the wind-up preserves the outgoing frame and leaves the desk closed', () => {
-  const from = { mood: 'busy', phase: 4, proximity: 2 } as const
+  const from = { mood: 'busy', phase: 4 } as const
   for (const frame of frames) {
     const shot = scene('done', 0, { ...first, frame, from })
     if (frame < 6) expect(shot.work).toEqual(workFrame(4))
@@ -119,7 +132,7 @@ test('all moods and poses keep the same actor footprint and stay in the whip lan
   }
 })
 
-test('each reaction flinches immediately, has a distinct pose, then recovers', () => {
+test('each reaction flinches immediately, has a distinct pose, then recovers in its own way', () => {
   const pose = (reaction: Strike['reaction'], age: number) =>
     scene('idle', 0, { ...first, reaction, frame: IMPACT + age }).actor.join('\n')
   const poses = (age: number) => REACTIONS.map(reaction => pose(reaction, age))
@@ -131,8 +144,10 @@ test('each reaction flinches immediately, has a distinct pose, then recovers', (
   expect(pose('faint', 3)).toContain('z')
   expect(pose('pancake', 3)).not.toBe(pose('pancake', 4))
   const recovered = poses(FRAME_COUNT - IMPACT - 1)
-  expect(new Set(recovered).size).toBe(1)
-  expect(recovered[0]).not.toBe(poses(0)[0])
+  expect(new Set(recovered).size).toBe(REACTIONS.length)
+  // Back on both feet, whatever just happened.
+  const feet = scene('idle', 0).actor[2]!
+  expect(recovered.map(pose => pose.split('\n')[2])).toEqual(REACTIONS.map(() => feet))
 })
 
 test('work types in bursts with both paws, corrects a typo and pauses to blink', () => {

@@ -15,13 +15,20 @@ function host(on: On, info: Partial<SessionInfo> = {}) {
   const clock = mock.clock(on)
   const notices: string[] = []
   on('command.register', ($, e) => {
-    expect(e).toMatchObject({ name: 'whip', immediate: true, isTerminalOnly: true })
+    expect(['whip', 'cookie']).toContain(e.name)
+    expect(e).toMatchObject({ immediate: true, isTerminalOnly: true })
     return { value: { command: e.name } }
   })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.info', () => ({ value: { platform: 'macos', transcriptPath: '', ...info } }))
   on('ui.toast', ($, e) => { notices.push(e.text ?? ''); return { value: undefined } })
   return { clock, notices }
+}
+
+// Standing straight, with no desk and no word.
+async function isAlone(ui: { findAll: (query: { type: string }) => Promise<{ text: string }[]> }) {
+  const words = (await ui.findAll({ type: 'Text' })).map(found => found.text).join(' ').replace('muted', '')
+  return /▐▛███▜▌/.test(words) && !/[a-z╭⠿]/i.test(words)
 }
 
 async function start($: Engine) {
@@ -56,9 +63,9 @@ test('copycat follows edits and backspaces with a lag and keeps the draft out of
     text, inputText, start, end: text.length, cursor: text.length, origin: { kind: 'composer' },
   })
   const find = (text: string | RegExp) => ui.find({ in: 'pet', type: 'Text', text })
-  const paste = 'EXAMPLE-PRIVATE-DRAFT'
+  const paste = 'KEY' // a longer one would arrive in a crate
   expect(await edit('', paste)).toMatchObject({ text: paste, cursor: paste.length })
-  await clock.advance(89)
+  await clock.advance(299) // the desk slides in first
   expect(await find(/copycat/)).toBeDefined()
   expect(await find('m')).toBeUndefined()
   await clock.advance(1)
@@ -73,9 +80,14 @@ test('copycat follows edits and backspaces with a lag and keeps the draft out of
   expect(await find('m')).toBeDefined()
   await clock.advance(150)
   expect(await find('▀')).toBeUndefined()
-  expect(await find(/‹   ‹/)).toBeDefined()
-  await clock.advance(700)
-  expect(await find(/on break/)).toBeDefined()
+  expect(await find(/▐▛███▜▌/)).toBeDefined()
+  await clock.advance(350)
+  expect(await find(/▐▜██▛█▌/)).toBeDefined() // what does the human write next?
+  await clock.advance(900 + 140 + 1400)
+  expect(await find(/╭/)).toBeDefined() // the desk is on its way out
+  await clock.advance(300)
+  expect(await find(/▐▛███▜▌/)).toBeDefined()
+  expect(await find(/⠿|╭/)).toBeUndefined()
   expect(history.appended()).toEqual([])
 })
 
@@ -90,12 +102,13 @@ test('rapid taps coalesce, clear cancels imitation and a strike takes precedence
   await tap()
   await clock.advance(40)
   await tap()
-  await clock.advance(50)
+  await clock.advance(260)
   expect(await ui.find({ type: 'Text', text: 'me' })).toBeDefined()
   await editor($).change({ text: '', cursor: 0, origin: { kind: 'clear' } })
-  expect(await ui.find({ type: 'Text', text: /on break/ })).toBeDefined()
+  await clock.advance(1400 + 300) // it waits for work to come, then clears the desk
+  expect(await isAlone(ui)).toBe(true)
   await tap()
-  await clock.advance(90)
+  await clock.advance(300)
   expect(await ui.find({ type: 'Text', text: 't' })).toBeDefined()
   await command($)
   await clock.advance(300)
@@ -103,7 +116,7 @@ test('rapid taps coalesce, clear cancels imitation and a strike takes precedence
   await clock.advance(impactTime - 300)
   expect(await ui.find({ type: 'Text', text: /✷/ })).toBeDefined()
   await clock.advance(cycle)
-  expect(await ui.find({ type: 'Text', text: /on break/ })).toBeDefined()
+  expect(await isAlone(ui)).toBe(true)
 })
 
 test('copying a draft pauses the fake work at the same letter and ignores cursor moves', async ($, on) => {
@@ -120,7 +133,7 @@ test('copying a draft pauses the fake work at the same letter and ignores cursor
   await editor($).edit({ ...move, start: 3, end: 3, inputText: 'x' })
   await clock.advance(90)
   expect(await ui.find({ text: /copycat/ })).toBeDefined()
-  await clock.advance(850)
+  await clock.advance(150 + 350 + 900 + 140 + 1400)
   expect(await ui.find({ text: /working/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: word })).toBeDefined()
 })
@@ -190,7 +203,7 @@ test('Ubuntu uses PipeWire, falls back to PulseAudio, never takes the terminal',
   const calls: string[][] = []
   on('process.run', ($, e) => {
     calls.push([...e.argv])
-    expect(e.init).toEqual({ timeoutMs: 1800, env: { LC_ALL: 'C' } })
+    expect(e.init).toEqual({ timeoutMs: 4000, env: { LC_ALL: 'C' } })
     if (calls.length === 2) return { deny: 'missing' }
     return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -332,9 +345,11 @@ test('typing pauses for a mascot press, resumes the same line and stops at idle'
   await start($)
   const ui = await $.ui.mount(band)
   await ui.redraw({ ...band.props, isWorking: true })
+  expect(await ui.find({ type: 'Text', text: /⠿/ })).toBeUndefined()
+  await clock.advance(200)
   expect(await ui.find({ type: 'Text', text: /working/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /⠿/ })).toBeDefined()
-  await clock.advance(300)
+  await clock.advance(100)
   const first = (await ui.find({ type: 'Text', text: /^[a-z]$/ }))!.text
   expect(await ui.find({ type: 'Text', text: '▀' })).toBeDefined()
   expect(hits).toHaveLength(0)
@@ -354,6 +369,7 @@ test('typing pauses for a mascot press, resumes the same line and stops at idle'
   expect(hits).toEqual([300 + impactTime])
   expect(history.appended()).toEqual([])
   await ui.redraw(band.props)
+  await clock.advance(300)
   expect(await ui.find({ type: 'Text', text: /🬀🬀 🬁🬁/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /⠿/ })).toBeUndefined()
   await clock.advance(3600)
@@ -376,6 +392,7 @@ test('each new working spell opens a different story, including when driven by s
     previous = opening
     if (i % 2) await $.session.state({ status: 'idle' })
     else await ui.redraw(band.props)
+    await clock.advance(300)
   }
 })
 
@@ -389,20 +406,18 @@ test('the approach region changes the gaze, never strikes, and lets typing conti
   const ui = await $.ui.mount(band)
   expect(await ui.find({ key: 'watch' })).toMatchObject({ props: { width: 16, height: 3 } })
   await ui.pointer({ type: 'move', x: 2, y: 1 })
-  expect(await ui.find({ text: /‹   ‹/ })).toBeDefined()
+  expect(await ui.find({ text: /▐▜██▛█▌/ })).toBeDefined()
   await ui.pointer({ type: 'move', x: 14, y: 1 })
-  expect(await ui.find({ text: /O o O/ })).toBeDefined()
+  expect(await ui.find({ text: /▐▜██▛█▌/ })).toBeDefined()
   await ui.pointer({ type: 'down', button: 'left', x: 14, y: 1 })
   await ui.pointer({ type: 'up', button: 'left', x: 14, y: 1 })
   await ui.pointer({ type: 'leave', x: 15, y: 1 })
-  await clock.advance(250)
-  expect(await ui.find({ text: /O o O/ })).toBeDefined()
-  await clock.advance(500)
   expect(await ui.find({ text: /▐▛███▜▌/ })).toBeDefined()
   await ui.redraw({ ...band.props, isWorking: true })
+  await clock.advance(300)
   await ui.pointer({ type: 'move', x: 12, y: 0 })
-  expect(await ui.find({ text: /faster/ })).toBeDefined()
-  await clock.advance(450)
+  expect(await ui.find({ text: /working/ })).toBeDefined()
+  await clock.advance(150)
   expect(await ui.find({ type: 'Text', text: /^[a-z]{2}$/ })).toBeDefined()
   expect(hits).toBe(0)
   await ui.press({ key: 'strike' })
@@ -438,7 +453,8 @@ test('a permission request takes precedence over a startled look and a pending r
   expect(await ui.find({ key: 'watch' })).toBeUndefined()
   expect(await ui.find({ text: /⠿/ })).toBeUndefined()
   await $.session.state({ status: 'idle' })
-  expect(await ui.find({ text: /on break/ })).toBeDefined()
+  await clock.advance(150) // a blink covers the change
+  expect(await isAlone(ui)).toBe(true)
   expect(await ui.find({ key: 'watch' })).toBeDefined()
 })
 
@@ -448,7 +464,7 @@ test('a resize drops any mouse reaction and leaves the compact face clickable', 
   await start($)
   const ui = await $.ui.mount(band)
   await ui.pointer({ type: 'move', x: 14, y: 0 })
-  expect(await ui.find({ text: /O o O/ })).toBeDefined()
+  expect(await ui.find({ text: /▐▜██▛█▌/ })).toBeDefined()
   await ui.redraw({ ...band.props, bodyColumns: 25 })
   expect(await ui.find({ key: 'watch' })).toBeUndefined()
   await ui.press({ key: 'strike' })
@@ -456,8 +472,8 @@ test('a resize drops any mouse reaction and leaves the compact face clickable', 
   expect(await ui.find({ text: /✷/ })).toBeDefined()
   await clock.advance(cycle - impactTime)
   await ui.redraw(band.props)
-  expect(await ui.find({ text: /on break/ })).toBeDefined()
-  expect(await ui.find({ text: /O o O/ })).toBeUndefined()
+  await clock.advance(150)
+  expect(await isAlone(ui)).toBe(true)
 })
 
 test('the mascot remains clickable while its leading hover and focus bar is clipped', async ($, on) => {
@@ -479,12 +495,13 @@ test('the mascot remains clickable while its leading hover and focus bar is clip
     expect(button.children).toHaveLength(1)
     const content = JSON.stringify(button.children)
     expect(content).toContain(bodyColumns >= 28 ? '▝▜█████▛▘' : '▄█▄')
-    expect(content).not.toContain('on break')
+    expect(content).not.toContain('muted') // that caption belongs to the lane
     expect(await ui.find({ type: 'Text', text: /Whip/ })).toBeUndefined()
     await ui.press({ key: 'strike' })
     await clock.advance(impactTime)
     expect(await ui.find({ type: 'Text', text: /✷/ })).toBeDefined()
     await clock.advance(cycle - impactTime)
+    await clock.advance(5200) // long enough to forgive, too short for a skit
   }
 })
 
@@ -496,6 +513,7 @@ test('busy, permission, completion and errors pass through without model calls',
   await start($)
   const ui = await $.ui.mount(band)
   await $.session.state({ status: 'busy' })
+  await clock.advance(300)
   expect(await ui.find({ type: 'Text', text: /working/ })).toBeDefined()
   await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
   expect(await ui.find({ type: 'Text', text: /permission\?/ })).toBeDefined()
@@ -504,7 +522,7 @@ test('busy, permission, completion and errors pass through without model calls',
     const result = await $.turn.complete({ turnId: 't', reason, answer: 'unaltered', durationMs: 4, isAborted: false })
     expect(result.text).toBe('unaltered')
     expect(await ui.find({ type: 'Text', text: reason === 'answer' ? /\(.+\)›/ : /HURT/ })).toBeDefined()
-    await clock.advance(2300)
+    await clock.advance(2300 + 250)
     expect(await ui.find({ type: 'Text', text: /▝▜█████▛▘/ })).toBeDefined()
   }
 })

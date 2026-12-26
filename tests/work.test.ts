@@ -55,6 +55,29 @@ test('the loop fits its lane and includes thinking, corrected typos and two-paw 
   expect(erases).toBeGreaterThan(2)
 })
 
+test('a face holds through its part of a line, and returns to calm only behind a blink', () => {
+  const frames = cycle()
+  const calm = frames[0]!.head
+  let since = 0, brief = 0, changes = 0
+  for (const [i, frame] of frames.entries()) {
+    const last = frames[i - 1]
+    if (last && frame.head !== last.head) {
+      // A correction, a slam and a blink are meant to be short.
+      const isMoment = (f: typeof frame) => f.blink || f.secondKey !== undefined || /^[▗ ]▐[O¬o]/.test(f.head)
+      if (!isMoment(frame) && !isMoment(last)) {
+        changes++
+        if (since < 250) brief++
+        // The eyes may wander, but a smile fades only while they are shut.
+        if (last.head.includes('^')) expect(frame.blink).toBe(true)
+      }
+      since = 0
+    }
+    since += frame.delay
+  }
+  expect(calm).toBe(' ▐▛███▜▌')
+  expect(brief).toBeLessThanOrEqual(changes / 4)
+})
+
 test('random starts pick a different story even after a mid-line interruption', () => {
   const rolls = Array.from({ length: 60 }, (_, i) => i / 60)
   const starts = [...new Set(rolls.map(roll => startWorkPhase(undefined, () => roll)))]

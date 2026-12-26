@@ -105,7 +105,8 @@ function bend(frame: number, s: number) {
 }
 
 const dots = [1, 2, 4, 64, 8, 16, 32, 128]
-const blocks = ' ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█'
+// Each block's index is a mask of its four quarters, in reading order.
+export const blocks = ' ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█'
 
 // Use solid quarter blocks on the grip. Past its joint the narrower
 // braided strand uses all eight Braille dots for smoother diagonals.

@@ -1,9 +1,8 @@
 import type { EngineInterface } from 'claude-code'
-import type { Voice } from './animation.ts'
 
 // All clips start at the crack. A single playback call keeps the voice and
 // transient together, even on a desktop with high output latency.
-export async function play($: EngineInterface, voice: Voice, volume: number, current: () => boolean) {
+export async function play($: EngineInterface, voice: string, volume: number, current: () => boolean) {
   if (!volume) return
   // A workspace can attach or detach after startup.
   const { platform, isHosted, isWorkspaceRemote } = await $.session.info()
@@ -27,7 +26,7 @@ export async function play($: EngineInterface, voice: Voice, volume: number, cur
   for (const argv of choices) {
     if (!current()) return
     try {
-      const result = await $.process.run(argv, { timeoutMs: 1800, env: { LC_ALL: 'C' } })
+      const result = await $.process.run(argv, { timeoutMs: 4000, env: { LC_ALL: 'C' } })
       if (result.exitCode === 0) return
     } catch {
       // An absent executable can reject instead of returning a status.

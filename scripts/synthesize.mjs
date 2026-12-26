@@ -2,12 +2,13 @@
 import { writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
-const rate = 24000
+export const rate = 24000
 const perMs = rate / 1000
 const tau = 2 * Math.PI
 
 // Each pitch gesture traces [milliseconds, Hz, loudness, mouth position].
-// The mouth moves through oo (0), ah (1) and ee (2).
+// The mouth moves through oo (0), ah (1) and ee (2). A scream adds a fifth
+// number, how hoarse it is at that point.
 const voices = {
   // Short "yip" with a buoyant, much longer "PEE!"
   yelp: {
@@ -62,11 +63,56 @@ const voices = {
       [579, 882, 0.69, 1.8], [649, 1026, 0, 2],
     ],
   },
+  // "Yoo-hoo!" across the room, high and then low. No whip in this one.
+  yoohoo: {
+    seed: 73, vibrato: 0.012, level: 0.75, isCall: true,
+    notes: [
+      [22, 610, 0, 0.7], [58, 775, 0.86, 0.2], [185, 784, 0.8, 0.04], [236, 770, 0, 0],
+      [296, 590, 0, 0.12], [342, 655, 0.92, 0.1], [520, 659, 0.74, 0.02], [655, 632, 0, 0],
+    ],
+  },
+  // The rare ones, in the manner of an old cartoon cat with its tail in a
+  // door. First a hoarse shriek that sags, one yelp and a long, sinking "ow".
+  shriek: {
+    seed: 29, vibrato: 0.012, level: 0.78, isScream: true,
+    notes: [
+      [46, 900, 0, 0.9, 1], [70, 1490, 0.95, 1.1, 1], [150, 1290, 1, 1.1, 1], [250, 1190, 1, 1, 0.5],
+      [390, 1060, 0.95, 0.95, 0.12], [520, 1150, 0.95, 1, 0.12], [590, 1210, 0.8, 1, 0.4], [622, 1120, 0, 0.9, 0.3],
+      [690, 610, 0, 0.5, 0.5], [712, 720, 0.8, 0.6, 0.5], [784, 1250, 1, 1.1, 0.6], [812, 1180, 0, 1, 0.4],
+      [858, 760, 0, 0.5, 0.2], [896, 990, 0.95, 0.8, 0.25], [1010, 1015, 0.95, 0.8, 0.08], [1170, 960, 0.9, 0.7, 0.06],
+      [1310, 790, 0.75, 0.5, 0.08], [1430, 610, 0.5, 0.3, 0.12], [1500, 545, 0, 0.2, 0.1],
+    ],
+  },
+  // A shriek that tips over into "wow-wow-wow", every wave a little lower.
+  wail: {
+    seed: 57, vibrato: 0.008, level: 0.78, isScream: true,
+    notes: [
+      [44, 860, 0, 1, 1], [66, 1400, 1, 1.1, 1], [150, 1240, 1, 1.05, 0.85], [300, 1175, 0.95, 1, 0.3],
+      [352, 650, 0.35, 0.4, 0.2], [402, 1130, 0.98, 1, 0.3], [430, 1090, 0.9, 0.9, 0.1], [474, 640, 0.32, 0.35, 0.05],
+      [524, 1100, 0.98, 1, 0.25], [552, 1060, 0.9, 0.9, 0.1], [598, 625, 0.32, 0.35, 0.05],
+      [650, 1060, 0.98, 0.95, 0.2], [680, 1020, 0.9, 0.85, 0.08], [728, 610, 0.32, 0.3, 0.05],
+      [784, 1010, 0.96, 0.9, 0.18], [818, 970, 0.9, 0.8, 0.06], [868, 590, 0.32, 0.3, 0.05],
+      [940, 930, 0.95, 0.75, 0.15], [1090, 915, 0.9, 0.65, 0.05], [1270, 770, 0.72, 0.45, 0.06],
+      [1430, 560, 0.45, 0.25, 0.1], [1510, 490, 0, 0.1, 0.1],
+    ],
+  },
+  // A run-up into the scream, two stunned hoots, then it all comes out again.
+  howl: {
+    seed: 19, vibrato: 0.01, level: 0.8, isScream: true,
+    notes: [
+      [42, 500, 0, 0.2, 0.3], [70, 560, 0.7, 0.3, 0.4], [176, 1330, 1, 1.1, 0.95], [262, 1270, 1, 1.1, 0.9],
+      [372, 1160, 0.95, 1, 0.45], [404, 1080, 0, 0.9, 0.3], [486, 700, 0, 0.2, 0.2], [524, 1030, 0.9, 0.45, 0.2],
+      [560, 990, 0.8, 0.35, 0.08], [606, 760, 0, 0.1], [676, 680, 0, 0.2, 0.2], [712, 960, 0.78, 0.45, 0.2],
+      [748, 925, 0.7, 0.35, 0.08], [796, 720, 0, 0.1], [858, 540, 0, 0.2, 0.2], [886, 610, 0.7, 0.3, 0.2],
+      [988, 1065, 1, 0.95, 0.35], [1140, 1040, 0.96, 0.9, 0.1], [1270, 940, 0.88, 0.7, 0.06],
+      [1420, 690, 0.6, 0.35, 0.08], [1540, 470, 0, 0.1, 0.1],
+    ],
+  },
 }
 
 // Emphasize harmonics near two moving vowel resonances. Keep some of the
 // fundamental even when a pitch swoops far above the lower resonance.
-function vowel(phase, hz, mouth) {
+function vowel(phase, hz, mouth, second = 1) {
   const low = 840 - 405 * Math.abs(mouth - 1)
   const high = 930 + 500 * mouth + 590 * Math.max(0, mouth - 1)
   let sum = 0, power = 0
@@ -76,7 +122,7 @@ function vowel(phase, hz, mouth) {
     const fade = Math.min(1, (5000 - f) / 1250)
     const lowPeak = Math.exp(-(((f - low) / 315) ** 2))
     const highPeak = Math.exp(-(((f - high) / 470) ** 2))
-    const weight = fade * (0.25 + lowPeak + 0.74 * highPeak) / h
+    const weight = fade * (0.25 + lowPeak + 0.74 * highPeak) / h * (h === 2 ? second : 1)
     sum += weight * Math.sin(h * phase)
     power += weight * weight
   }
@@ -96,26 +142,41 @@ function breath(samples, onset, seed) {
   }
 }
 
-function renderVoice(samples, { notes, vibrato, seed }) {
-  let phase = 0
+function renderVoice(samples, { notes, vibrato, seed, level = 1, isScream }) {
+  let phase = 0, dust = seed, drift = 0, hiss = 0, last = 0
   for (let n = 1; n < notes.length; n++) {
-    const [start, pitch, gain, mouth] = notes[n - 1]
-    const [end, target, volume, shape] = notes[n]
+    const [start, pitch, gain, mouth, rasp = 0] = notes[n - 1]
+    const [end, target, volume, shape, harsh = 0] = notes[n]
     if (gain === 0 && volume > 0) breath(samples, start, seed + n)
     for (let i = start * perMs; i < end * perMs; i++) {
       const t = i / rate
       const u = (i / perMs - start) / (end - start)
       const ease = u * u * (3 - 2 * u)
       const flutter = Math.sin(tau * (7.5 + seed / 75) * t) + 0.16 * Math.sin(tau * 31 * t)
-      const hz = pitch * (target / pitch) ** ease * (1 + vibrato * flutter)
+      let hz = pitch * (target / pitch) ** ease * (1 + vibrato * flutter)
+      const grit = rasp + ease * (harsh - rasp)
+      if (grit) {
+        // A strained throat wanders off pitch, rattles and leaks air.
+        dust = (Math.imul(dust, 1664525) + 1013904223) >>> 0
+        const noise = dust / 2147483648 - 1
+        drift += (noise - drift) * 0.02
+        hiss = 0.7 * hiss + noise - last
+        last = noise
+        hz *= 1 + 0.9 * grit * drift
+      }
       phase += tau * hz / rate
-      const tone = vowel(phase, hz, mouth + ease * (shape - mouth))
-      samples[i] += 0.39 * (gain + ease * (volume - gain)) * tone
+      // A falsetto at full tilt is nearly pure, but for an edge around 3 kHz.
+      let tone = vowel(phase, hz, mouth + ease * (shape - mouth), isScream ? 0.4 : 1)
+      if (grit) {
+        const rattle = Math.sin(tau * 74 * t + 2.5 * Math.sin(tau * 9 * t))
+        tone = (tone + 0.4 * grit ** 3 * Math.sin(phase / 2)) * (1 + 0.6 * grit * rattle) + 0.3 * grit * hiss
+      }
+      samples[i] += 0.39 * level * (gain + ease * (volume - gain)) * tone
     }
   }
 }
 
-function crack(samples, seed) {
+export function crack(samples, seed) {
   const bend = 0.82 + seed / 250
   let prev = 0
   for (let i = 0; i < 0.11 * rate; i++) {
@@ -137,10 +198,20 @@ function crack(samples, seed) {
 
 export function synthesize(name) {
   const voice = voices[name]
-  const samples = new Float64Array((voice.notes.at(-1)[0] + 45) * perMs)
-  crack(samples, voice.seed)
+  const samples = new Float64Array((voice.notes.at(-1)[0] + (voice.isScream ? 145 : 45)) * perMs)
+  if (!voice.isCall) crack(samples, voice.seed)
   renderVoice(samples, voice)
+  return encode(voice.isScream ? stage(samples) : samples)
+}
 
+// The bare walls of a small sound stage, and a fade before the clip ends.
+function stage(samples) {
+  const walls = [[17, 0.2], [29, 0.17], [43, 0.15], [61, 0.12], [83, 0.1], [113, 0.07], [149, 0.05]]
+  return samples.map((x, i) => walls.reduce((sum, [ms, gain]) => sum + gain * (samples[i - ms * perMs] ?? 0), x)
+    * Math.min(1, Math.max(0, samples.length - i - 48 * perMs) / (90 * perMs)))
+}
+
+export function encode(samples) {
   const bytes = Buffer.alloc(44 + samples.length * 2)
   bytes.write('RIFF')
   bytes.writeUInt32LE(bytes.length - 8, 4)

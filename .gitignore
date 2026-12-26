@@ -2,3 +2,4 @@
 .remember/
 .DS_Store
 node_modules/
+assets/local/

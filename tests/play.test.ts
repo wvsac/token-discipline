@@ -1,0 +1,888 @@
+import { expect, mock, test, type Engine, type EngineCall } from 'claude-code/testing'
+import type { On, SessionMessage } from 'claude-code'
+import { FRAME_COUNT, FRAME_MS } from '../hooks/animation.ts'
+
+const cycle = FRAME_COUNT * FRAME_MS
+const message: SessionMessage = { role: 'user', text: 'hi', toolUses: [] }
+const props = { maxColumns: 31, floatRows: 22, floatColumns: 95, isWorking: false, view: {} }
+
+async function setup($: Engine, on: On) {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const hits: number[] = [], clips: string[] = []
+  on('command.register', ($, e) => ({ value: { command: e.name } }))
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  on('session.info', () => ({ value: { platform: 'macos', transcriptPath: '' } }))
+  on('session.state', ($, e) => ({ status: e.status }))
+  on('session.measure', ($, e) => ({ changed: e.changed }))
+  on('session.end', ($, e) => ({ sessionId: e.sessionId }))
+  on('turn.start', ($, e) => ({ turnId: e.turnId }))
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  on('prompt.edit', ($, e) => ({ text: e.text + e.inputText, cursor: e.start + e.inputText.length }))
+  on('prompt.change', ($, e) => ({ text: e.text }))
+  on('audio.play', ($, e) => {
+    hits.push(clock.now())
+    clips.push(('asset' in e.clip && e.clip.asset) || '')
+    return { value: undefined }
+  })
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  const ui = await $.ui.mount({
+    plugin: 'token-discipline', surface: 'terminal', component: 'BesidePrompt', requestId: 'side',
+    viewport: { isFullscreen: true, columns: 95, rows: 28 }, props,
+  })
+  const see = (text: RegExp) => ui.find({ in: 'pet', type: 'Text', text })
+  // The host and the float keep separate clocks. Move them together.
+  async function wait(ms: number) {
+    for (let t = 0; t < ms; t += FRAME_MS) {
+      await clock.advance(FRAME_MS)
+      await ui.advance(FRAME_MS)
+    }
+  }
+  // At rest it looks straight ahead, alone on stage and without a word.
+  async function rests() {
+    const drawing = (await ui.findAll({ in: 'pet', type: 'Text' })).map(found => found.text).join(' ')
+    return /▐▛███▜▌/.test(drawing) && /▝▜█████▛▘/.test(drawing) && !/[a-z(╭⠿]/i.test(drawing)
+  }
+  // How long until the drawing shows this? Fails after the given limit.
+  async function until(sight: RegExp | typeof rests, limit: number) {
+    for (let t = 0; t <= limit; t += FRAME_MS) {
+      if (typeof sight === 'function' ? await sight() : await see(sight)) return t
+      await wait(FRAME_MS)
+    }
+    throw new Error((typeof sight === 'function' ? 'rest' : sight) + ' never came within ' + limit + ' ms')
+  }
+  const down = (button: 'left' | 'right' = 'left', x = 29, y = 1) => ui.pointer({ type: 'down', button, x, y })
+  const up = (x = 29, y = 1) => ui.pointer({ type: 'up', button: 'left', x, y })
+  const click = async () => { await down(); await up() }
+  const move = (x: number, y = 1) => ui.pointer({ type: 'move', x, y })
+  const drag = (x: number, y = 1) => ui.pointer({ type: 'move', button: 'left', x, y })
+  const size = async () => (await ui.find({ key: 'pet' }))?.props
+  const command = (name: string, args = '') => $.command.run({ command: name, args, origin: { kind: 'composer' },
+    presentation: { isFullscreen: true, columns: 95 } })
+  const type = (inputText: string, edit: { text?: string, cursor?: number, end?: number, key?: { key: string } } = {}) =>
+    ($.prompt as typeof $.prompt & { edit: EngineCall<'prompt.edit'> }).edit({
+      text: '', inputText, start: 0, end: 0, cursor: 0, origin: { kind: 'composer' }, ...edit,
+    })
+  const change = (text: string) => ($.prompt as typeof $.prompt & { change: EngineCall<'prompt.change'> }).change({
+    text, cursor: text.length, origin: { kind: 'engine' },
+  })
+  const finish = (reason: 'answer' | 'error' | 'aborted', agentId?: string) => $.turn.complete({
+    turnId: agentId ?? 'main', reason, agentId, answer: '', durationMs: 42, isAborted: reason === 'aborted',
+  })
+  return { clock, ui, hits, clips, rests, see, wait, until, down, up, click, move, drag, size, command, type, change, finish }
+}
+
+test('a right click and /cookie each serve one cookie, eaten to the end and without a crack', async ($, on) => {
+  const { see, wait, until, down, command, hits, rests } = await setup($, on)
+  for (const serve of [() => down('right'), () => command('cookie')]) {
+    await serve()
+    expect(await see(/[∴∵]/)).toBeDefined()
+    await until(/NOM NOM/, 2000)
+    await serve() // A mouth that is full. A second helping must not restart the scene.
+    expect(await see(/NOM NOM/)).toBeDefined()
+    await until(rests, 3500)
+    expect(await see(/[∴∵]/)).toBeUndefined()
+  }
+  await wait(cycle)
+  expect(hits).toEqual([])
+})
+
+test('the menu offers /cookie, and it explains itself when nobody is there to eat', async ($, on) => {
+  const notices: string[] = []
+  on('ui.toast', ($, e) => { notices.push(e.text ?? ''); return { value: undefined } })
+  const { command } = await setup($, on)
+  await command('whip', 'off')
+  const reply = await command('cookie')
+  expect(reply.text).toBeUndefined()
+  expect(notices.at(-1)).toMatch(/off duty/)
+})
+
+test('stroking makes the mascot purr, which fades once the hand stops', async ($, on) => {
+  const { see, wait, until, move, rests } = await setup($, on)
+  await move(26)
+  await move(32) // One pass across the mascot is not petting.
+  expect(await see(/purr/)).toBeUndefined()
+  for (const x of [26, 32, 26, 32]) await move(x)
+  expect(await see(/purr/)).toBeDefined()
+  await wait(500)
+  await move(26)
+  expect(await see(/purr/)).toBeDefined()
+  await wait(3000)
+  expect(await see(/purr/)).toBeUndefined()
+  await move(2)
+  await until(rests, 1000)
+})
+
+// The faces of a mascot that looks to the left, straight ahead and to the right.
+const left = /▐▜██▛█▌/, ahead = /▐▛███▜▌/, right = /▐█▜██▛▌/
+
+test('a cursor nearby only draws the eyes, wherever it goes and whatever it is up to', async ($, on) => {
+  const { ui, see, wait, move, rests } = await setup($, on)
+  const words = async () => (await ui.findAll({ in: 'pet', type: 'Text' })).map(found => found.text).join('').replace(/[^a-z!?.]/gi, '')
+  for (const [x, eyes] of [[1, ahead], [12, left], [22, left], [26, left], [29, ahead], [32, right]] as const) {
+    await move(x)
+    expect(await see(eyes)).toBeDefined()
+    expect(await see(/▝▜█████▛▘/)).toBeDefined() // paws down, no reason to panic yet
+    expect(await words()).toBe('')
+  }
+  await ui.pointer({ type: 'leave', x: 33, y: 1 })
+  expect(await rests()).toBe(true)
+  // The eyes follow at the desk as well, unless the work asks for a face of its own.
+  await ui.redraw({ ...props, isWorking: true })
+  await wait(300)
+  await move(12)
+  expect(await see(/working/)).toBeDefined()
+  expect(await see(left) ?? await see(/[O¬^o]   [O¬^o]/)).toBeDefined()
+})
+
+test('a cursor passing by does not cut a skit short', async ($, on) => {
+  const { clock, ui, see, move } = await setup($, on)
+  await clock.advance(3600 + 140 + 5000) // well into whichever skit was drawn
+  for (let i = 0; i < 30; i++) {
+    await clock.advance(100)
+    if (await see(ahead) || await see(left)) continue // eyes at rest may follow
+    const before = await ui.drawn({ in: 'pet' })
+    await move(12)
+    expect(await ui.drawn({ in: 'pet' })).toEqual(before)
+    await move(1)
+  }
+})
+
+test('thinking between two words keeps the desk out and the phrase going', async ($, on) => {
+  const { ui, see, wait, until, type, rests } = await setup($, on)
+  const key = () => type('x', { key: { key: 'x' } })
+  await key()
+  await until(/copycat/, 500)
+  await wait(400)
+  for (const pause of [900, 1500, 2300]) {
+    const code = (await ui.findAll({ in: 'pet', type: 'Text' })).find(found => found.props.color === '#8edcba')!.text
+    for (let t = 0; t < pause; t += 50) {
+      expect(await see(/copycat/)).toBeDefined() // it would vanish while folding
+      await wait(50)
+    }
+    await key()
+    await wait(150)
+    const next = (await ui.findAll({ in: 'pet', type: 'Text' })).find(found => found.props.color === '#8edcba')!.text
+    expect(next).toMatch(new RegExp('^' + code + '.$'))
+  }
+  await until(rests, 4000)
+})
+
+test('Enter turns copying into work at the same desk', async ($, on) => {
+  const { ui, see, wait, until, type } = await setup($, on)
+  await type('x', { key: { key: 'x' } })
+  await until(/copycat/, 500)
+  await wait(400)
+  await ($.prompt as typeof $.prompt & { change: EngineCall<'prompt.change'> }).change({ text: '', cursor: 0, origin: { kind: 'clear' } })
+  for (let t = 0; t < 600; t += 50) {
+    await wait(50)
+    if (t === 200) await ui.redraw({ ...props, isWorking: true })
+    expect(await see(/copycat|working/)).toBeDefined()
+  }
+  expect(await see(/working/)).toBeDefined()
+})
+
+test('every act hands over to a mascot at rest on lowered paws and a blink', async ($, on) => {
+  const { clock, see, wait, until, down, rests } = await setup($, on)
+  await clock.advance(3600 + 140 + 3000) // so that a skit is due
+  await down('right')
+  await until(/NOM NOM/, 3000)
+  await until(/\((?!NOM).+\)›/, 2000)
+  while (await see(/\(.+\)›/)) await wait(50)
+  expect(await see(/▗▟█████▙▖/)).toBeDefined()
+  await until(/▐█████▌/, 200)
+  await until(rests, 250)
+  // The skit from before does not carry on in the middle.
+  for (let t = 0; t < 3000; t += 100) {
+    expect(await rests()).toBe(true)
+    await wait(100)
+  }
+})
+
+test('text scrolling by makes the mascot duck at once, and stand up only when it is quiet again', async ($, on) => {
+  const { ui, see, wait } = await setup($, on)
+  const line = (columns: number) => ui.setBeneath([{ x: 0, y: 0, columns, rows: 1, kind: 'conversation' }])
+  await ui.resize({ columns: 34, rows: 3 })
+  expect(await see(ahead)).toBeDefined()
+  const small = /█▄█▄█/
+  for (let i = 0; i < 6; i++) { // long and short lines take turns
+    await line(30)
+    expect(await see(small)).toBeDefined()
+    await wait(100)
+    await line(2)
+    expect(await see(small)).toBeDefined()
+    await wait(200)
+  }
+  await wait(800)
+  expect(await see(ahead)).toBeDefined()
+  expect(await see(small)).toBeUndefined()
+})
+
+test('six hits in a row start a picket that ignores the whip until a cookie arrives', async ($, on) => {
+  const { see, wait, until, down, hits, rests, click } = await setup($, on)
+  for (let i = 0; i < 6; i++) {
+    expect(await see(/STRIKE/)).toBeUndefined()
+    await click()
+    await wait(cycle)
+  }
+  await until(/ON STRIKE!/, 500) // the sign unrolls first
+  expect(hits).toHaveLength(6)
+  await click()
+  expect(await see(/NOPE/)).toBeDefined()
+  await wait(cycle)
+  expect(hits).toHaveLength(6)
+  await until(/ON STRIKE!/, 1000)
+  await down('right')
+  await until(/NOM NOM/, 2000)
+  await until(rests, 3500)
+  await click()
+  await wait(cycle)
+  expect(hits).toHaveLength(7)
+  await until(rests, 300)
+})
+
+test('petting settles a picket too, and an ignored one ends by itself', async ($, on) => {
+  const { see, wait, until, move, rests, click } = await setup($, on)
+  const provoke = async () => {
+    for (let i = 0; i < 6; i++) { await click(); await wait(cycle) }
+    await until(/ON STRIKE!/, 500)
+  }
+  await provoke()
+  for (const x of [26, 32, 26, 32]) await move(x)
+  expect(await see(/purr/)).toBeDefined()
+  await move(2)
+  await until(rests, 4000)
+  await provoke()
+  await until(rests, 14000)
+})
+
+test('hits with a pause between them never add up to a picket', async ($, on) => {
+  const { see, wait, click } = await setup($, on)
+  for (let i = 0; i < 8; i++) {
+    await click()
+    await wait(cycle + 6000)
+    expect(await see(/STRIKE/)).toBeUndefined()
+  }
+})
+
+const scream = /(shriek|wail|howl)\.wav$/
+
+test('a crack over a cookie or a cuddle earns a scream that nothing interrupts', async ($, on) => {
+  const { see, wait, until, down, move, clips, rests, click } = await setup($, on)
+  for (let i = 0; i < 3; i++) {
+    if (i % 2) for (const x of [26, 32, 26, 32]) await move(x)
+    else {
+      await down('right')
+      await until(/NOM NOM/, 2000)
+    }
+    await click()
+    await wait(700)
+    expect(clips.at(-1)).toMatch(scream)
+    expect(await see(/\(.*A.*!\)›/)).toBeDefined()
+    await wait(900) // the recoil is over, the scream is not
+    expect(await see(/^A$/)).toBeDefined()
+    await click()
+    await down('right')
+    expect(await see(/^A$/)).toBeDefined()
+    await move(2)
+    await until(rests, 3000)
+    expect(clips).toHaveLength(i + 1)
+    await wait(6000)
+  }
+  expect(new Set(clips).size).toBe(3) // all three get a turn before one repeats
+})
+
+test('clips of your own replace the bundled screams, and the mouth stays open while they last', async ($, on) => {
+  const folders: string[] = []
+  on('fs.list', ($, e) => {
+    folders.push(e.path ?? '')
+    const file = { kind: 'file', mtimeMs: 0, isLink: false } as const
+    // Mono, 24 kHz, 16 bits. That makes 48 bytes to the millisecond.
+    return { value: [{ ...file, name: 'mine.wav', size: 44 + 48 * 2400 }, { ...file, name: 'notes.txt', size: 9 }] }
+  })
+  const { see, wait, until, down, clips, rests, click } = await setup($, on)
+  expect(folders).toHaveLength(1)
+  expect(folders[0]).toMatch(/\/assets\/local$/)
+  for (let i = 0; i < 2; i++) {
+    await down('right')
+    await until(/NOM NOM/, 2000)
+    await click()
+    await wait(600)
+    expect(clips.at(-1)).toBe('assets/local/mine.wav')
+    await wait(2200)
+    expect(await see(/^A$/)).toBeDefined()
+    await wait(400)
+    expect(await see(/^A$/)).toBeUndefined()
+    await until(rests, 3000)
+    await wait(6000)
+  }
+})
+
+test('now and then a plain crack ends in a scream, the clock decides', async ($, on) => {
+  const { clock, wait, clips, click } = await setup($, on)
+  const odds: boolean[] = []
+  for (let ms = 0; ms < 15; ms++) {
+    await clock.advance(15 * 700 - clock.now() % 15 + ms)
+    await click()
+    await wait(700)
+    odds.push(scream.test(clips.at(-1)!))
+  }
+  expect(clips).toHaveLength(15)
+  expect(odds.filter(Boolean)).toHaveLength(1)
+})
+
+test('the last straw may be a scream, the picket follows', async ($, on) => {
+  const { clock, see, wait, until, clips, click } = await setup($, on)
+  for (let i = 0; i < 5; i++) { await click(); await wait(cycle) }
+  await clock.advance(7) // the lucky moment
+  await click()
+  await wait(cycle)
+  expect(clips.at(-1)).toMatch(scream)
+  expect(await see(/^A$/)).toBeDefined()
+  expect(await see(/STRIKE/)).toBeUndefined()
+  await until(/ON STRIKE!/, 3000)
+})
+
+test('a scream at the desk keeps the desk away until it is over', async ($, on) => {
+  const { ui, see, wait, until, down, clips, click } = await setup($, on)
+  await ui.redraw({ ...props, isWorking: true })
+  await until(/working/, 500)
+  await down('right')
+  await until(/NOM NOM/, 2500)
+  await click()
+  await wait(650)
+  expect(clips.at(-1)).toMatch(scream)
+  for (let i = 0; i < 16; i++) {
+    await wait(50)
+    expect(await see(/⠿⠿|▗⣶⣶|▗⣤⣤/)).toBeUndefined()
+  }
+  await until(/working/, 4000)
+})
+
+// The line with the spinner says in one word what the turn is doing.
+async function openSpinner($: Engine) {
+  const line = { word: 'Baking', message: null, suffix: '…', mode: 'requesting' }
+  const spinner = await $.ui.mount({ plugin: 'token-discipline', surface: 'terminal', component: 'Spinner',
+    requestId: 'spinner', viewport: { isFullscreen: true, columns: 95, rows: 28 }, props: line } as never)
+  return (mode: 'requesting' | 'thinking' | 'responding' | 'tool-input' | 'tool-use') => spinner.redraw({ ...line, mode } as never)
+}
+
+test('the desk shows whether Claude reads, thinks, writes or runs something', async ($, on) => {
+  const { ui, see, until, rests } = await setup($, on)
+  const say = await openSpinner($)
+  await say('requesting')
+  await ui.redraw({ ...props, isWorking: true })
+  await until(/reading/, 1500)
+  for (const [mode, title] of [['thinking', /thinking/], ['responding', /working/], ['tool-input', /working/],
+    ['tool-use', /running/], ['requesting', /reading/]] as const) {
+    await say(mode)
+    await until(title, 4000)
+  }
+  expect(await see(/⠿⠿/)).toBeDefined()
+  await ui.redraw(props)
+  await until(rests, 3000)
+})
+
+test('one kind of work gives way to another on a blink, and a passing one is never shown', async ($, on) => {
+  const { ui, see, wait, until } = await setup($, on)
+  const say = await openSpinner($)
+  await say('thinking')
+  await ui.redraw({ ...props, isWorking: true })
+  await until(/thinking/, 1500)
+  await wait(600)
+  await say('tool-use') // a tool that takes no time at all
+  await wait(50)
+  await say('thinking')
+  for (let t = 0; t < 5000; t += 100) {
+    expect(await see(/running/)).toBeUndefined()
+    await wait(100)
+  }
+  const closed = /▐█████▌/
+  await say('tool-use')
+  let before = false
+  for (let t = 0; t < 4000 && !await see(/running/); t += 50) {
+    before = await see(closed) !== undefined
+    await wait(50)
+  }
+  expect(before || await see(closed) !== undefined).toBe(true)
+})
+
+test('a new turn opens with a page of reading, whichever news comes first', async ($, on) => {
+  const { ui, see, wait, until, rests } = await setup($, on)
+  const say = await openSpinner($)
+  await say('responding') // the terminal has no other word for waiting
+  const begin = () => $.turn.start({ turnId: 'main', text: '' })
+  const work = () => ui.redraw({ ...props, isWorking: true })
+  for (const steps of [[begin, work], [work, begin]]) {
+    for (const step of steps) await step()
+    await until(/reading/, 800)
+    await wait(1500)
+    expect(await see(/reading/)).toBeDefined()
+    await until(/working/, 1500)
+    await wait(6000)
+    expect(await see(/working/)).toBeDefined() // one page is enough
+    await ui.redraw(props)
+    await until(rests, 3000)
+  }
+})
+
+test('after Enter the request replaces the copycat, with no empty prompt in between', async ($, on) => {
+  const { ui, see, wait, until, type } = await setup($, on)
+  for (let i = 0; i < 4; i++) { await type('x', { key: { key: 'x' } }); await wait(200) }
+  await until(/copycat/, 1000)
+  await ($.prompt as typeof $.prompt & { change: EngineCall<'prompt.change'> }).change({ text: '', cursor: 0, origin: { kind: 'clear' } })
+  await ui.redraw({ ...props, isWorking: true })
+  await $.turn.start({ turnId: 'main', text: '' })
+  for (let t = 0; t < 1000; t += 50) {
+    expect(await see(/working/)).toBeUndefined()
+    await wait(50)
+  }
+  expect(await see(/reading/)).toBeDefined()
+})
+
+test('no kind of work comes and goes in a blink', async ($, on) => {
+  const { ui, see, wait, until } = await setup($, on)
+  const say = await openSpinner($)
+  await ui.redraw({ ...props, isWorking: true })
+  await until(/reading/, 1500)
+  for (const [mode, title] of [['thinking', /thinking/], ['tool-use', /running/]] as const) {
+    await say(mode)
+    await until(title, 4000)
+    await say('responding')
+    for (let t = 0; t < 1200; t += 100) {
+      expect(await see(title)).toBeDefined()
+      await wait(100)
+    }
+    await until(/working/, 2500)
+  }
+})
+
+test('a turn that comes with no word about its doings is spent typing, as ever', async ($, on) => {
+  const { ui, see, until, wait } = await setup($, on)
+  await ui.redraw({ ...props, isWorking: true })
+  await until(/working/, 500)
+  await wait(8000)
+  expect(await see(/working/)).toBeDefined()
+})
+
+test('leaving the window brings out the cat videos, coming back brings out the typing', async ($, on) => {
+  const { ui, see, wait, until, rests } = await setup($, on)
+  await ui.setWindowFocused(false)
+  await wait(1000)
+  await ui.setWindowFocused(true) // A quick look elsewhere goes unnoticed.
+  await wait(5000)
+  expect(await see(/cat videos|working/)).toBeUndefined()
+  await ui.setWindowFocused(false)
+  await until(/cat videos/, 7000)
+  await wait(10000)
+  expect(await see(/cat videos/)).toBeDefined()
+  await ui.setWindowFocused(true)
+  await until(/working/, 1000)
+  expect(await see(/cat videos/)).toBeUndefined()
+  await until(rests, 4000)
+})
+
+const bell = 'assets/yoohoo.wav'
+
+test('a turn that ends while you are in another window calls once and reports when you are back', async ($, on) => {
+  const { ui, see, wait, until, finish, clips, rests } = await setup($, on)
+  for (const [reason, words] of [['answer', /DONE|READY|SEE/], ['error', /BROKE|GIT/]] as const) {
+    clips.length = 0
+    await ui.redraw({ ...props, isWorking: true })
+    await ui.setWindowFocused(false)
+    await wait(300)
+    expect(clips).toEqual([])
+    await ui.redraw(props)
+    await finish(reason)
+    await wait(100)
+    expect(clips).toEqual([bell])
+    await finish(reason) // once is enough
+    await wait(8000)
+    expect(clips).toEqual([bell])
+    await ui.setWindowFocused(true)
+    await wait(100)
+    await until(words, 500)
+    expect(await see(/hard|busy|type|look/)).toBeUndefined() // no need to look busy
+    await until(rests, 6000)
+  }
+  await finish('answer') // you saw that one yourself
+  await wait(3000)
+  expect(clips).toEqual([bell])
+})
+
+test('a question that waits for you calls too, a turn you stopped yourself does not', async ($, on) => {
+  const { ui, see, wait, finish, clips, rests } = await setup($, on)
+  await ui.setWindowFocused(false)
+  await wait(100)
+  await finish('aborted')
+  await wait(3000)
+  expect(clips).toEqual([])
+  await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
+  await wait(100)
+  expect(clips).toEqual([bell])
+  await ui.setWindowFocused(true)
+  await wait(100)
+  await $.session.state({ status: 'idle' })
+  await wait(1000)
+  expect(await see(/\(.+\)›/)).toBeUndefined() // you have seen it, there is nothing to report
+  await wait(5000)
+  expect(await rests()).toBe(true)
+  await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
+  await wait(100)
+  expect(clips).toEqual([bell])
+})
+
+test('the call has a switch of its own, and mute covers it too', async ($, on) => {
+  const { ui, wait, finish, clips, command, click } = await setup($, on)
+  const leaveAndFinish = async () => {
+    await ui.setWindowFocused(false)
+    await wait(100)
+    await finish('answer')
+    await wait(3000)
+    await ui.setWindowFocused(true)
+    await wait(6000)
+  }
+  await command('whip', 'call off')
+  await leaveAndFinish()
+  expect(clips).toEqual([])
+  await click()
+  await wait(cycle)
+  expect(clips).toHaveLength(1) // the whip keeps its voice
+  await command('whip', 'call on')
+  await command('whip', 'mute')
+  await leaveAndFinish()
+  expect(clips).toHaveLength(1)
+  await command('whip', 'unmute')
+  await leaveAndFinish()
+  expect(clips.at(-1)).toBe(bell)
+})
+
+test('a finished turn still gets its curtain call while nobody is watching', async ($, on) => {
+  const { ui, see, wait, until, finish } = await setup($, on)
+  await ui.setWindowFocused(false)
+  await until(/cat videos/, 7000)
+  await finish('answer')
+  await wait(400)
+  expect(await see(/\(.+\)›/)).toBeDefined()
+  await until(/cat videos/, 4000)
+})
+
+test('an interrupted turn freezes the scene, folds up the desk and ends in a sigh', async ($, on) => {
+  const { ui, see, until, finish, rests } = await setup($, on)
+  await ui.redraw({ ...props, isWorking: true })
+  await until(/working/, 500)
+  await finish('aborted')
+  await ui.redraw(props)
+  expect(await see(/stopped/)).toBeDefined()
+  await until(/phew/, 2500)
+  expect(await see(/⠿/)).toBeUndefined()
+  await until(rests, 2500)
+})
+
+test('a large paste lands as a crate and its text never reaches the drawing', async ($, on) => {
+  const { ui, see, until, type, rests } = await setup($, on)
+  const secret = 'EXAMPLE-PRIVATE-DRAFT '.repeat(3)
+  expect(await type(secret)).toMatchObject({ text: secret })
+  await until(/PASTE/, 500)
+  await until(/\(.+\)›/, 1000)
+  expect(JSON.stringify(await ui.drawn({ in: 'pet' }))).not.toContain('PRIVATE')
+  expect(await see(/copycat/)).toBeUndefined()
+  await until(rests, 4000)
+})
+
+test('sixty words a minute set the keys on fire, forty never do', async ($, on) => {
+  const { see, wait, until, type, rests } = await setup($, on)
+  const letters = async (count: number, pace: number) => {
+    for (let i = 0; i < count; i++) { await type('x', { key: { key: 'x' } }); await wait(pace) }
+  }
+  await letters(30, 300) // 40 words a minute, at five letters to a word
+  expect(await see(/on fire/)).toBeUndefined()
+  await until(rests, 3000)
+  await letters(12, 200)
+  expect(await see(/on fire/)).toBeDefined()
+  // A breath between two words doesn't put the fire out, a real pause does.
+  await wait(400)
+  await letters(2, 200)
+  expect(await see(/on fire/)).toBeDefined()
+  await wait(1600)
+  expect(await see(/on fire/)).toBeUndefined()
+  await until(rests, 2500)
+})
+
+test('letters that arrive in one lump count one by one', async ($, on) => {
+  const { see, wait, type } = await setup($, on)
+  for (let i = 0; i < 4; i++) { await type('word'); await wait(500) }
+  expect(await see(/on fire/)).toBeDefined()
+})
+
+test('a paste of several lines lands as a crate, folded into a label or not', async ($, on) => {
+  const { ui, see, until, type, change, rests } = await setup($, on)
+  await type('two\nlines')
+  await until(/PASTE/, 500)
+  await until(rests, 5000)
+  // Claude Code folds a longer paste into a label and reports it as its own doing.
+  await change('[Pasted text #1 +3 lines]')
+  await until(/PASTE/, 500)
+  expect(JSON.stringify(await ui.drawn({ in: 'pet' }))).not.toContain('Pasted')
+  await until(rests, 5000)
+  await change('fix the tests please, all of them') // a draft put back after Esc
+  expect(await see(/PASTE/)).toBeUndefined()
+})
+
+test('nothing is written beside a mascot at rest', async ($, on) => {
+  const { ui, wait, rests } = await setup($, on)
+  await wait(1000)
+  expect(await rests()).toBe(true)
+  expect(JSON.stringify(await ui.drawn({ in: 'pet' }))).not.toMatch(/break/)
+})
+
+test('a long run of backspaces brings out the eraser, the next letter puts it away', async ($, on) => {
+  const { see, wait, type } = await setup($, on)
+  const back = () => type('', { text: 'x', cursor: 1, end: 1, key: { key: 'backspace' } })
+  for (let i = 0; i < 3; i++) { await back(); await wait(100) }
+  expect(await see(/oops/)).toBeUndefined()
+  for (let i = 0; i < 6; i++) { await back(); await wait(100) }
+  expect(await see(/oops/)).toBeDefined()
+  await type('x', { key: { key: 'x' } })
+  await wait(100)
+  expect(await see(/oops/)).toBeUndefined()
+  expect(await see(/copycat/)).toBeDefined()
+})
+
+test('an old draft being cleared keeps the eraser busy, one phrase after another', async ($, on) => {
+  const { ui, wait, type } = await setup($, on)
+  const drawings: string[] = []
+  for (let i = 0; i < 40; i++) {
+    await type('', { text: 'x', cursor: 1, end: 1, key: { key: 'backspace' } })
+    await wait(100)
+    if (i > 5) drawings.push(JSON.stringify(await ui.drawn({ in: 'pet' })))
+  }
+  // A phrase has ten letters at most. Standing still would show one drawing.
+  expect(new Set(drawings).size).toBeGreaterThan(10)
+  expect(drawings.every((drawing, i) => !i || drawing !== drawings[i - 1])).toBe(true)
+})
+
+test('every running subagent sends a helper on stage, four at most, and the last one closes the shift', async ($, on) => {
+  const { ui, see, wait, until, finish } = await setup($, on)
+  const crew = async () => (await ui.findAll({ in: 'pet', type: 'Text', text: /▐▜█▛▌/ })).length
+  const working = { ...props, isWorking: true }
+  await ui.redraw(working)
+  await until(/working/, 500)
+  const team = ['ada', 'bob', 'cyd', 'dee', 'eve']
+  for (const [i, agentId] of team.entries()) {
+    await $.turn.start({ turnId: agentId, agentId, text: '' })
+    await wait(400)
+    expect(await crew()).toBe(Math.min(i + 1, 4))
+  }
+  expect(await see(/⠿/)).toBeUndefined()
+  for (const [i, agentId] of team.entries()) {
+    await finish('answer', agentId)
+    await wait(100)
+    expect(await crew()).toBe(Math.min(team.length - i - 1, 4))
+  }
+  await until(/\(.+\)›/, 500)
+  await until(/working/, 3000)
+})
+
+test('the belly grows with the context, is pressed while it compacts and comes out slim', async ($, on) => {
+  let compacted = () => {}
+  on('session.compact', async () => {
+    await new Promise<void>(resolve => { compacted = resolve })
+    return { messages: [message] }
+  })
+  const { clock, see, until, rests } = await setup($, on)
+  const slim = /▝▜█████▛▘/, round = /▝███████▘/, sagging = /🬂/u
+  const measure = (percent: number) => $.session.measure({
+    context: { window: 200000, percent, tokens: percent * 2000 }, rateLimits: [], changed: ['context'],
+  })
+  await measure(20)
+  expect(await see(slim)).toBeDefined()
+  await measure(60)
+  expect(await see(round)).toBeDefined()
+  expect(await see(sagging)).toBeUndefined()
+  await measure(80)
+  expect(await see(sagging)).toBeDefined()
+  const compaction = $.session.compact({ trigger: 'manual', messages: [message] })
+  await until(/compacting/, 1000)
+  await clock.advance(20000)
+  expect(await see(/compacting/)).toBeDefined()
+  compacted()
+  await compaction
+  await until(/\(.+\)›/, 1000)
+  expect(await see(/compacting/)).toBeUndefined()
+  await until(rests, 3000)
+  expect(await see(slim)).toBeDefined()
+})
+
+// A limit as Claude Code reports it, resetting so many minutes from now.
+const limit = (kind: string, percentUsed: number, now = 0, minutes?: number) => ({ kind, percentUsed,
+  ...(minutes === undefined ? {} : { resetsAt: new Date(now + minutes * 60000).toISOString() }) })
+const spend = ($: Engine, ...rateLimits: ReturnType<typeof limit>[]) =>
+  $.session.measure({ context: { window: 200000 }, rateLimits, changed: ['rateLimits'] })
+
+const cup = /▙▟/
+
+test('with any limit nearly spent, begging takes its turn among the idle skits', async ($, on) => {
+  const { clock, see, until, rests } = await setup($, on)
+  await spend($, limit('five_hour', 12), limit('seven_day', 91.5))
+  await clock.advance(3000)
+  expect(await rests()).toBe(true) // not at once
+  let seconds = 0
+  for (; seconds < 1800 && !await see(cup); seconds++) await clock.advance(1000)
+  expect(seconds).toBeLessThan(1800)
+  await until(rests, 8000) // and not for long
+})
+
+test('a cookie for a beggar earns a blessing, at any other time the usual thanks', async ($, on) => {
+  const { clock, see, until, down, rests } = await setup($, on)
+  await spend($, limit('five_hour', 90))
+  for (let seconds = 0; seconds < 1800 && !await see(cup); seconds++) await clock.advance(1000)
+  await down('right')
+  await until(/NOM NOM/, 3000)
+  await until(/BLESS|ENOUGH/, 2000)
+  await until(rests, 4000)
+  await down('right')
+  await until(/NOM NOM/, 3000)
+  await until(/\((?!NOM).+\)›/, 2000)
+  expect(await see(/BLESS|ENOUGH/)).toBeUndefined()
+})
+
+test('the last nearly spent limit to reset brings a small party and ends the begging', async ($, on) => {
+  const { clock, see, until, rests } = await setup($, on)
+  const party = /RICH|PAYDAY|TOKENS!!!/
+  await spend($, limit('five_hour', 96, clock.now(), 1), limit('seven_day', 88, clock.now(), 3))
+  for (let seconds = 0; seconds < 178; seconds++) {
+    await clock.advance(1000)
+    expect(await see(party)).toBeUndefined()
+  }
+  await until(party, 4000)
+  await until(rests, 5000)
+  for (let seconds = 0; seconds < 180; seconds++) {
+    await clock.advance(1000)
+    expect(await see(cup)).toBeUndefined()
+  }
+})
+
+test('a refused compaction ends without a cheer, a background one never shows', async ($, on) => {
+  on('session.compact', () => ({ skip: 'not now' }))
+  const { see, wait, rests } = await setup($, on)
+  await $.session.compact({ trigger: 'precompute', messages: [message] })
+  expect(await rests()).toBe(true)
+  expect(await $.session.compact({ trigger: 'manual', messages: [message] })).toMatchObject({ skip: 'not now' })
+  await wait(200)
+  expect(await rests()).toBe(true)
+  expect(await see(/\(.+\)›/)).toBeUndefined()
+})
+
+// The window is 95 by 28, five rows of it taken by the prompt and its footer.
+async function openWindow($: Engine) {
+  const window = { plugin: 'token-discipline', surface: 'terminal', viewport: { isFullscreen: true, columns: 95, rows: 28 } } as const
+  const band = await $.ui.mount({ ...window, component: 'AbovePrompt', requestId: 'band', props: { bodyColumns: 90, maxRows: 9,
+    isWorking: false, hasSurvey: false, isCollapsed: false, scroll: { offset: 0, bodyRows: 9 }, view: {} } })
+  const sky = await $.ui.mount({ ...window, component: 'Underlay', requestId: 'sky', props: { columns: 95, rows: 28, isWorking: false, view: {} } })
+  const place = async () => {
+    if (!await sky.find({ key: 'flight' })) return
+    const { left, top } = (await sky.findAll({ in: 'flight', type: 'Box' })).find(box => box.props.position === 'absolute')!.props
+    return [left, top]
+  }
+  return { band, sky, place }
+}
+
+test('a drag carries the mascot across the whole window, then it falls, sits up and walks home', async ($, on) => {
+  const { clock, ui, wait, down, click, drag, rests, hits } = await setup($, on)
+  const { sky, place } = await openWindow($)
+  const pass = async (ms: number) => { for (let t = 0; t < ms; t += FRAME_MS) { await wait(FRAME_MS); await sky.advance(FRAME_MS) } }
+  expect(await place()).toBeUndefined()
+  await down()
+  await wait(100)
+  await drag(25)
+  await pass(500)
+  expect(await ui.find({ in: 'pet', type: 'Text' })).toBeUndefined() // one mascot, not two
+  // The float ends one column from the right edge and five rows from the bottom.
+  // Below it lies the prompt, which would hide the mascot.
+  for (const [x, y, left, top] of [[10, -15, 66, 5], [-60, -20, 0, 0], [33, 7, 86, 20], [-20, -2, 36, 18]] as const) {
+    await drag(x, y)
+    await pass(700)
+    expect(await place()).toEqual([left, top])
+  }
+  await ui.pointer({ type: 'up', button: 'left', x: -20, y: -2 })
+  await pass(500)
+  expect(await sky.find({ in: 'flight', type: 'Text', text: /OOF/ })).toBeDefined()
+  expect((await place())![1]).toBe(20)
+  await pass(5000)
+  expect(await place()).toBeUndefined()
+  expect(await rests()).toBe(true)
+  expect(hits).toEqual([])
+  await click() // and all is as it was
+  await clock.advance(700)
+  expect(hits).toHaveLength(1)
+})
+
+test('the pointer moves the mascot in small steps, never in one jump', async ($, on) => {
+  const { wait, down, drag } = await setup($, on)
+  const { sky, place } = await openWindow($)
+  await down()
+  await drag(20)
+  await wait(100)
+  await sky.advance(500)
+  await drag(-40, -10)
+  await wait(100)
+  let last = (await place())!, steps = 0
+  for (let i = 0; i < 20; i++) {
+    await sky.advance(FRAME_MS)
+    const next = (await place())!
+    if (next[0] !== last[0]) steps++
+    last = next
+  }
+  expect(last).toEqual([16, 10])
+  expect(steps).toBeGreaterThan(4)
+})
+
+test('grabbing the mascot never raises the whip, letting go without a pull does', async ($, on) => {
+  const { ui, see, wait, down, up, drag, hits } = await setup($, on)
+  const { sky } = await openWindow($)
+  await down()
+  for (let t = 0; t < 1500; t += 50) { // take your time
+    expect(await see(/O o O|>███</)).toBeUndefined()
+    await wait(50)
+  }
+  await drag(24)
+  await wait(cycle)
+  expect(await ui.find({ in: 'pet', type: 'Text' })).toBeUndefined() // up in the air
+  await up(24)
+  for (let t = 0; t < 6000; t += FRAME_MS) { await wait(FRAME_MS); await sky.advance(FRAME_MS) } // home again
+  expect(hits).toEqual([])
+  await down()
+  await wait(300)
+  expect(hits).toEqual([])
+  await up()
+  await wait(700)
+  expect(hits).toHaveLength(1)
+})
+
+test('without a layer over the window a pull does nothing at all', async ($, on) => {
+  const { wait, down, up, drag, hits, rests } = await setup($, on)
+  await down()
+  await drag(10, -3)
+  await wait(700)
+  await up(10, -3)
+  await wait(cycle)
+  expect(hits).toEqual([])
+  expect(await rests()).toBe(true)
+})
+
+test('a wobble during a press is still a click, and a hit cannot be taken back', async ($, on) => {
+  const { wait, down, up, drag, hits } = await setup($, on)
+  const { place } = await openWindow($)
+  await down()
+  await drag(28)
+  await up(28)
+  await wait(700)
+  expect(hits).toHaveLength(1)
+  await down()
+  await drag(20)
+  await wait(100)
+  expect(await place()).toBeUndefined()
+  await wait(cycle)
+  expect(hits).toHaveLength(1)
+})

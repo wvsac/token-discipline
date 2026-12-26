@@ -1,7 +1,7 @@
 import type { EngineInterface } from 'claude-code'
 
-export type Preferences = { enabled: boolean, muted: boolean, volume: number, key: string }
-export const defaults: Preferences = { enabled: true, muted: false, volume: 35, key: 'w' }
+export type Preferences = { enabled: boolean, muted: boolean, volume: number, key: string, call: boolean }
+export const defaults: Preferences = { enabled: true, muted: false, volume: 35, key: 'w', call: true }
 
 function isKey(value: unknown): value is string {
   // A digit could consume input at an empty prompt. Letters require band focus.
@@ -19,6 +19,7 @@ export function preferences(value: unknown): Preferences {
     muted: typeof saved.muted === 'boolean' ? saved.muted : defaults.muted,
     volume: isVolume(saved.volume) ? saved.volume : defaults.volume,
     key: isKey(saved.key) ? saved.key : defaults.key,
+    call: typeof saved.call === 'boolean' ? saved.call : defaults.call,
   }
 }
 
@@ -29,6 +30,8 @@ export function change(args: string, prefs: Preferences): Partial<Preferences> |
     case 'toggle': return { enabled: !prefs.enabled }
     case 'mute': return { muted: true }
     case 'unmute': return { muted: false }
+    case 'call on': return { call: true }
+    case 'call off': return { call: false }
   }
   const key = /^key +([a-z])$/.exec(args)?.[1]
   if (isKey(key)) return { key }

@@ -53,8 +53,7 @@ async function setup($: Engine, on: On) {
     component: 'AbovePrompt', plugin: 'token-discipline', surface: 'terminal', requestId: 'band',
     viewport: { columns: 80, rows: 24 }, props,
   })
-  // The kit also sees the hidden hover-only text in the idle drawing.
-  const bubble = async () => (await ui.find({ type: 'Text', text: /\((?!EASY, BOSS!\)›).+\)›/ }))?.text.trim()
+  const bubble = async () => (await ui.find({ type: 'Text', text: /\(.+\)›/ }))?.text.trim()
   let turn = 0
   const finish = (reason: 'answer' | 'error' | 'aborted', agentId?: string) => $.turn.complete({
     turnId: String(++turn), reason, agentId, answer: 'unchanged', durationMs: 42, isAborted: reason === 'aborted',

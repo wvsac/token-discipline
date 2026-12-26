@@ -1,34 +1,30 @@
 import type { Elements } from 'claude-code'
-import { ACTOR, IMPACT, LANE, scene, type Mood, type Strike } from './animation.ts'
-import { BODY, EYES, type Proximity } from './actor.ts'
+import { ACTOR, IMPACT, LANE, scene, type Extra, type Mood, type Strike } from './animation.ts'
+import { AMBER, BODY, CODE, CREAM, EYES, FRAME, PINK, SMOKE, type Piece } from './sprites.ts'
 
-const AMBER = '#f0a74c'
-const CREAM = '#ffc67a'
-const FRAME = '#8291a7'
-const CODE = '#8edcba'
 const DECK = '#3e495b'
+const KEYS = '#bfcede'
 export const GAP = 1
 
-export type Frame = {
+export type Frame = Extra & {
   columns: number
   rows: number
   mood: Mood
   phase: number
-  proximity: Proximity
   strike?: Strike
   silent: boolean
   floating?: boolean
-  hovered?: boolean
 }
+type Kit = Pick<Elements['terminal'], 'Box' | 'Text'>
 
 export function isCompact(columns: number, rows: number) {
   return rows < 3 || columns < GAP + 18 + ACTOR
 }
 
-export function artwork({ Box, Text }: Pick<Elements['terminal'], 'Box' | 'Text'>, view: Frame) {
-  const { columns, rows, mood, phase, strike, silent } = view
-  const text = (value: string, color?: string) =>
-    Text({ wrap: 'truncate-end', ...(color ? { color } : { dimColor: true }), children: [value] })
+export function painter({ Box, Text }: Kit, floating = false) {
+  const text = (value: string, color?: string, backgroundColor?: string) => Text({
+    wrap: 'truncate-end', ...(color ? { color } : { dimColor: true }), ...(backgroundColor ? { backgroundColor } : {}), children: [value],
+  })
   const paint = (row: string) => {
     // Leave the logo's quarter-block cutouts transparent. Only fill the
     // central rectangle behind a reaction, keeping its half-block edges.
@@ -43,20 +39,29 @@ export function artwork({ Box, Text }: Pick<Elements['terminal'], 'Box' | 'Text'
         text(face[3]!, BODY),
       ] })
     }
-    return text(view.floating ? row.replaceAll(' ', '⠀') : row, BODY)
+    return text(floating ? row.replaceAll(' ', '⠀') : row, BODY)
   }
+  return { text, paint }
+}
+
+export function artwork(kit: Kit, view: Frame) {
+  const { Box, Text } = kit
+  const { columns, rows, mood, phase, strike, silent } = view
+  const { text, paint } = painter(kit, view.floating)
 
   const small = isCompact(columns, rows)
   const size = small ? (columns < 6 ? 3 : 5) : ACTOR
   const width = Math.min(LANE, columns - size - GAP)
-  const { actor, rope, caption, bubble, compact, work, fold, monitor } =
-    scene(mood, phase, strike, width, small ? 1 : 3, view.proximity)
+  const { actor, rope, caption, bubble, label, compact, work, fold, monitor, props, tint } =
+    scene(mood, phase, strike, width, small ? 1 : 3, view)
   const ink = strike?.frame === IMPACT ? '#ffebad' : AMBER
-  const sprite = small ? [paint(size === 3 ? compact : '█' + compact + '█')] : actor.map(paint)
+  const sprite = small ? [paint(size === 3 ? compact : '█' + compact + '█')]
+    : actor.map((row, i) => tint[i] ? text(row, tint[i]) : paint(row))
   if (work && !small && fold <= 1) {
+    const [deck, tone] = work.isHot ? ['#7a3b2e', '#ffb56b'] : [DECK, KEYS]
     const keys = actor[2]!.slice(1, -1)
-    const keycaps = (value: string, color = '#bfcede') =>
-      Text({ color, backgroundColor: DECK, children: [value] })
+    const keycaps = (value: string, color = tone) =>
+      Text({ color, backgroundColor: deck, children: [value] })
     const key = fold ? null : work.key
     const row = key === null ? [keycaps(keys)] : [keycaps(keys.slice(0, key)), keycaps('▀', BODY)]
     if (key !== null) {
@@ -65,32 +70,60 @@ export function artwork({ Box, Text }: Pick<Elements['terminal'], 'Box' | 'Text'
       }
       row.push(keycaps(keys.slice((work.secondKey ?? key) + 1)))
     }
-    sprite[2] = Box({ children: [text('▐', DECK), ...row, text('▌', DECK)] })
+    sprite[2] = Box({ children: [text('▐', deck), ...row, text('▌', deck)] })
+    if (work.isHot) {
+      const puffs = phase % 2 ? '░▒' : '▒░'
+      sprite[0] = Box({ children: [text(puffs[0]!, SMOKE), paint(actor[0]!.slice(1, -1)), text(puffs[1]!, SMOKE)] })
+    }
   } else if (work && !small && fold < 5) {
     sprite[2] = text(actor[2]!, fold === 2 ? '#9aaabd' : FRAME)
   }
   const strand = (row: string, space: number) => row.padEnd(space).split(/([▖-▟▀▄█▌▐]+)/u)
     .filter(Boolean).map(part => text(part, /^[▖-▟▀▄█▌▐]/u.test(part) ? '#cf8151' : ink))
 
+  // Lay the props and the words out from the mascot's side of the lane.
+  // Whatever doesn't fit whole stays in the wings.
+  const pieces: Piece[] = [...props, [-bubble.length, 0, bubble, CREAM], [-caption.length, 1, caption]]
+  if (!strike && silent && !props.length) pieces.push([-5, 2, 'muted'])
+  const lay = (y: number) => {
+    const cells: ReturnType<typeof text>[] = []
+    let at = 0
+    // Spaces pass the mouse through a float. Blank Braille cells keep
+    // the approach zone responsive, only in the last 16 free columns.
+    const skip = (to: number) => {
+      const free = Math.max(0, Math.min(to, width - 16) - at)
+      if (to > at) cells.push(text(' '.repeat(free) + (view.floating && !strike ? '⠀' : ' ').repeat(to - at - free)))
+    }
+    const row = pieces.filter(piece => piece[1] === y && piece[2] && width + piece[0] >= 0).sort((a, b) => a[0] - b[0])
+    for (const [x, , value, color, background] of row) {
+      skip(width + x)
+      cells.push(text(value, color, background))
+      at = width + x + [...value].length
+    }
+    skip(width)
+    return Box({ children: cells })
+  }
+
+  const picture = work?.picture && work.picture.padStart((14 + work.picture.length) >> 1).padEnd(14)
   // The moving monitor and the whip share the same fixed-width row.
-  const messages = [bubble, caption, !strike && silent ? 'muted' : '']
   const lines = rope.map((row, i) => {
     if (work && !small) {
       const cells = strand(row, width - monitor)
       const border = '─'.repeat(monitor - 2)
       if (i === 0) {
-        const title = view.proximity === 2 ? '─ faster?! ───'
-          : mood === 'copy' ? '─ copycat ────' : '─ working ────'
-        cells.push(text('╭' + (monitor === 16 ? title : border) + '╮', FRAME))
+        const title = '─ ' + (work.title ?? 'working') + ' '
+        cells.push(text('╭' + (monitor === 16 ? title.padEnd(14, '─') : border) + '╮', FRAME))
       } else if (i === 2) {
         cells.push(text('╰' + (silent && monitor === 16 ? '─ muted ──────' : border) + '╯', FRAME))
+      } else if (monitor === 16 && picture) {
+        cells.push(text('│', FRAME), text(picture, CREAM), text('│', FRAME))
       } else if (monitor === 16) {
         cells.push(text('│ ', FRAME), text('› ', AMBER), text(work.code, CODE),
-          text('▏', CREAM), text(' '.repeat(10 - work.code.length) + '│', FRAME))
+          work.isErasing ? text('▊', PINK) : text('▏', CREAM), text(' '.repeat(10 - work.code.length) + '│', FRAME))
       } else {
         const inside = monitor - 2
         // Wipe over the existing letters so they stay in the same cells.
-        const code = (' › ' + work.code + '▏').padEnd(14).slice(14 - inside)
+        const code = (picture || (' › ' + work.code + '▏').padEnd(14)).slice(14 - inside)
         cells.push(text('│' + code + '│', FRAME))
       }
       return Box({ children: cells })
@@ -98,25 +131,14 @@ export function artwork({ Box, Text }: Pick<Elements['terminal'], 'Box' | 'Text'
     if (small) {
       if (work && width >= 13) {
         const length = Math.min(13, monitor)
-        const code = ('› ' + work.code + '▏').slice(-length).padEnd(length)
+        const code = (work.picture ?? '› ' + work.code + '▏').slice(-length).padEnd(length)
         return Box({ children: [...strand(row, width - length), text(code, CODE)] })
       }
-      const message = bubble || caption
-      const label = message.length <= width ? message : strike ? '!' : ''
-      return row ? text(row.padEnd(width), ink) : text(label.padStart(width), strike ? CREAM : undefined)
+      const message = [bubble, caption, label].find(Boolean) ?? ''
+      const words = message.length <= width ? message : strike ? '!' : ''
+      return row ? text(row.padEnd(width), ink) : text(words.padStart(width), strike ? CREAM : undefined)
     }
-    if (!row) {
-      // Spaces pass the mouse through a float. Blank Braille cells keep
-      // the approach zone responsive, only in the last 16 free columns.
-      const label = messages[i]!
-      const pad = view.floating && !strike ? '⠀' : ' '
-      return text(label.padStart(16, pad).padStart(width), i === 0 && bubble ? CREAM : undefined)
-    }
-    return Box({ children: strand(row, width) })
+    return row ? Box({ children: strand(row, width) }) : lay(i)
   })
-  const greeting = text(work ? "╭─ I'M BUSY! ──╮" : '(EASY, BOSS!)›', CREAM)
-  if (view.hovered && !small) {
-    lines[0] = Box({ width, justifyContent: 'flex-end', children: [greeting] })
-  }
-  return { lines, sprite, width, size, greeting }
+  return { lines, sprite, width, size }
 }

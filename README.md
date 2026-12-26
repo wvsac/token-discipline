@@ -2,7 +2,7 @@
 
 # Token Discipline
 
-A tiny Claude Code pet that copies your typing, celebrates finished tasks and panics when you reach for the whip.
+A tiny Claude Code pet that copies your typing, celebrates finished tasks, panics when you reach for the whip and forgives you for a cookie.
 
 ![The mascot types, flips at the crack of the whip and dances.](assets/preview.gif)
 
@@ -27,8 +27,34 @@ Restart Claude Code to load the update.
 | --- | --- |
 | Enable mouse controls | `/tui fullscreen` |
 | Crack the whip | Click the mascot or type `/whip` |
+| Hand out a cookie | Right-click the mascot or type `/cookie` |
+| Pet the mascot | Move the pointer back and forth over it |
+| Pick it up | Press, drag it anywhere in the window and let go |
 | Mute or unmute | `/whip mute` · `/whip unmute` |
 | Set volume (0–100) | `/whip volume 25` |
+| Stop or resume the “yoo-hoo” | `/whip call off` · `/whip call on` |
 | Hide or show | `/whip off` · `/whip on` |
 | Check settings | `/whip status` |
 | List commands | `/whip help` |
+
+## Reactions
+
+![The mascot reads, thinks and works in a hard hat, purrs, eats a cookie, goes on strike, watches cat videos and begs for tokens.](assets/play.gif)
+
+- It works along with Claude: glasses on for your request, a paw on the chin for thinking, a hard hat while a tool runs and typing for the rest.
+- When Claude finishes or needs an answer while you are in another window, it calls “yoo-hoo” once and reports when you are back.
+- About one crack in fifteen ends in a long scream. A crack over a cookie or in the middle of petting always does. To use screams of your own, run `node scripts/own-screams.mjs clip.mp4` (needs ffmpeg). They stay in `assets/local`, which git ignores.
+- Six cracks in a row start a strike. A cookie, some petting or a quiet moment ends it.
+- Leave the window for a few seconds and the cat videos come on. Come back and it was working all along.
+- Every subagent sends a helper on stage, up to four of them.
+- Once a usage limit is 85% spent, it sometimes puts on an old hat and begs for tokens. When the limit resets, it celebrates.
+- The belly grows with the context. Compaction squeezes it flat.
+- Brisk typing sets the keyboard on fire, a held Backspace brings out the eraser and a paste arrives in a crate.
+- Press Esc to see it freeze.
+- Left alone, it finds something to do. It fishes for bugs, explains them to a rubber duck, builds towers, sings and naps.
+
+Petting, dragging and right-clicking work in fullscreen only. The cat videos and the call need a terminal that reports focus.
+
+## Privacy
+
+The mascot reacts to events and to the rhythm of your typing. What Claude is doing it knows only from the spinner line, which tells thinking, writing and running a tool apart. It gets no tool names, commands or file names. It never reads your prompts or Claude’s answers, and it sends nothing anywhere.
