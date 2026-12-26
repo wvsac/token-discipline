@@ -63,3 +63,19 @@ test('every cast pulls back, swings through three rows, then retracts', () => {
     expect(reach.at(-1)).toBeLessThan(reach[0]!)
   }
 })
+
+test('between two frames the whip moves on, and only the crack holds for a whole one', () => {
+  const thirds = Array.from({ length: WHIP_END * 3 }, (_, i) => i / 3)
+  for (const cast of CASTS) for (const height of heights) {
+    const fine = thirds.map(frame => whipRows(frame, LANE, height, cast)), coarse = fine.filter((_, i) => i % 3 === 0)
+    expect(thirds.filter((_, i) => fine[i]!.join('').includes('✷'))).toEqual([IMPACT, IMPACT + 1 / 3, IMPACT + 2 / 3])
+    const count = (strip: string[][]) => new Set(strip.map(rows => rows.join('\n'))).size
+    expect(count(fine)).toBeGreaterThan(count(coarse) * 2)
+    const leap = (strip: string[][]) => {
+      const reach = strip.map(rows => Math.max(...rows.map(row => row.length)))
+      return Math.max(...reach.slice(1).map((x, i) => Math.abs(x - reach[i]!)))
+    }
+    expect(leap(fine)).toBeLessThan(leap(coarse))
+    if (height > 1) expect(fine.slice(IMPACT * 3).some(rows => rows[0])).toBe(false) // room for speech
+  }
+})

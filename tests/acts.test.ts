@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { ACTOR, LANE, createActPicker, createStrikePicker, scene } from '../hooks/animation.ts'
+import { ACTOR, LANE, createActPicker, createStrikePicker, motion, scene } from '../hooks/animation.ts'
 import { actShot, cues, reel, stroke, type ActName } from '../hooks/acts.ts'
 import { idleFrame } from '../hooks/idle.ts'
 import { artwork, type Frame } from '../hooks/frame.ts'
@@ -67,19 +67,19 @@ test('only the cats, the press and the work go round forever, everything else en
 })
 
 test('props, bubble and caption never cover each other', () => {
+  const faults: [number, string][] = []
   for (const [index, shot] of [...reel, ...Array.from({ length: 400 }, (_, i) => idleFrame(i))].entries()) {
     const taken = new Set<string>()
     const pieces = [...(shot.props ?? []).map(([x, y, text]) => [x, y, text] as const)]
     if (shot.bubble) pieces.push([-shot.bubble.length - 3, 0, '(' + shot.bubble + ')›'])
     if (shot.caption) pieces.push([-shot.caption.length, 1, shot.caption])
     for (const [x, y, text] of pieces) for (let i = 0; i < [...text].length; i++) {
-      expect(x + i).toBeGreaterThanOrEqual(-LANE)
-      expect(x + i).toBeLessThan(0)
-      expect([0, 1, 2]).toContain(y)
-      expect([index, taken.has(x + i + ',' + y)]).toEqual([index, false])
-      taken.add(x + i + ',' + y)
+      const spot = x + i + ',' + y
+      if (x + i < -LANE || x + i >= 0 || ![0, 1, 2].includes(y) || taken.has(spot)) faults.push([index, spot])
+      taken.add(spot)
     }
   }
+  expect(faults).toEqual([])
 })
 
 // A tree of plain props is enough to measure what a row will occupy.
@@ -93,19 +93,21 @@ test('every row of every scene fills its lane exactly, wide or narrow, so nothin
   const view = { rows: 3, silent: false, floating: true } as const
   const check = (frame: Pick<Frame, 'mood' | 'phase'> & Partial<Frame>) => {
     for (const columns of [28, 31, 34]) {
-      const art = artwork(plain, { ...view, columns, ...frame })
-      expect(art.lines.map(width)).toEqual([columns - 10, columns - 10, columns - 10])
-      expect(art.sprite.map(width)).toEqual([ACTOR, ACTOR, ACTOR])
+      const art = artwork(plain, { ...view, columns, ...frame }), lane = columns - 10
+      expect([...art.lines, ...art.sprite].map(width)).toEqual([lane, lane, lane, ACTOR, ACTOR, ACTOR])
     }
   }
   for (const phase of reel.keys()) check({ mood: 'act', phase })
-  for (let phase = 0; phase < 400; phase++) check({ mood: 'idle', phase })
+  for (let phase = 0; phase < 400; phase++) {
+    check({ mood: 'idle', phase })
+    if (motion({ mood: 'idle', phase })) check({ mood: 'idle', phase: phase + 0.5 }) // things may cross on the way
+  }
   for (let phase = 0; phase < 60; phase++) {
     check({ mood: 'crew', phase, helpers: 1 + phase % 5 })
     check({ mood: 'copy', phase, zeal: phase % 2 ? 'hot' : 'wipe' })
   }
-  for (const frame of [1, 2, 3, 4, 5, 6]) {
-    for (const mood of ['read', 'think', 'run'] as const) for (let phase = cues[mood][0]!; phase < cues[mood][0]! + 20; phase++) {
+  for (const frame of Array.from({ length: 16 }, (_, i) => 1 + i / 3)) {
+    for (const mood of ['read', 'think', 'run'] as const) for (let phase = cues[mood][0]!; phase < cues[mood][0]! + (frame % 1 ? 3 : 20); phase++) {
       const from = { mood, phase }
       check({ mood: 'idle', phase: 0, slide: { frame, from } })
       check({ ...from, strike: { ...createStrikePicker()(), frame, from } })
@@ -113,6 +115,15 @@ test('every row of every scene fills its lane exactly, wide or narrow, so nothin
     check({ mood: 'busy', phase: 4, slide: { frame } })
     check({ mood: 'idle', phase: 0, slide: { frame, from: { mood: 'busy', phase: 4 } } })
   }
+})
+
+test('the card of the mascot is never blank, or the button would show its label instead', () => {
+  const words = (node: unknown): string => typeof node === 'string' ? node
+    : ((node as { children?: unknown[] }).children ?? []).map(words).join('')
+  const isBlank = (mood: 'act' | 'idle', phase: number) =>
+    !/\S/.test(artwork(plain, { rows: 3, columns: 34, silent: false, mood, phase }).sprite.map(words).join(''))
+  expect([...reel.keys()].filter(phase => isBlank('act', phase))).toEqual([])
+  expect(Array.from({ length: 400 }, (_, i) => i).filter(phase => isBlank('idle', phase))).toEqual([])
 })
 
 test('cookies, crates and curtain calls come with changing lines', () => {

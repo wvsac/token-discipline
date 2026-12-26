@@ -1,5 +1,6 @@
 import { actor, celebrationStarts, dress, rest, stuff, watch, type Belly, type Cue, type Look } from './actor.ts'
-import { BEAT, BREATH, cues, type ActName } from './acts.ts'
+import { BEAT, BREATH, actShot, cues, type ActName } from './acts.ts'
+import { landing, pleas, skits } from './idle.ts'
 import { body, head, keyboard } from './sprites.ts'
 import { CASTS, IMPACT, LANE, WHIP_END, whipRows, type Cast, type Height } from './whip.ts'
 
@@ -7,6 +8,10 @@ export { ACTOR } from './actor.ts'
 export { IMPACT, LANE } from './whip.ts'
 export const FRAME_MS = 50
 export const FRAME_COUNT = 30
+// The host draws a float ten times a second at most. The float fills in the
+// rest on its own clock, in steps of a third of a frame.
+export const TICKS = 3
+export const TICK_MS = Math.floor(FRAME_MS / TICKS)
 export const REACTIONS = [
   'jump', 'shake', 'pancake', 'panic', 'faint',
   'flip', 'sneeze', 'hide', 'accordion', 'dance',
@@ -68,6 +73,12 @@ export function createActPicker(random = Math.random) {
   return Object.fromEntries(entries) as Record<ActName, () => number>
 }
 
+// Begging, while money is short, gets the turn of one skit.
+export function createIdlePicker(random = Math.random) {
+  const skit = shuffled(skits, random), plea = shuffled(pleas, random)
+  return (isBroke: boolean) => isBroke && random() * (skits.length + 1) < 1 ? plea() : skit()
+}
+
 export function createStrikePicker(random = Math.random) {
   const reaction = shuffled(REACTIONS, random), voice = shuffled(VOICES, random)
   const quip = shuffled(QUIPS, random), cast = shuffled(CASTS, random)
@@ -97,12 +108,39 @@ export function holdFrames(strike: Strike, working = false) {
 // Ease the little display shut during the wind-up, then reopen it during
 // the last six frames. The whip gets the space the monitor vacates.
 const monitorWidths = [16, 16, 14, 10, 6, 2, 0] as const
+function monitorWidth(fold: number) {
+  const from = monitorWidths[Math.floor(fold)]!, to = monitorWidths[Math.ceil(fold)]!
+  return Math.max(2, Math.round(from + (to - from) * (fold % 1))) // both edges, as long as it is there
+}
 
 export const hasDesk = (cue: Cue) => rest(cue).work !== undefined
 export const foldOf = ({ frame, from }: Slide) => from ? frame : SLIDE_END - frame
 
-export function scene(mood: Mood, phase: number, strike?: Strike, columns = LANE,
+type Moment = Cue & { strike?: Strike, slide?: Slide }
+
+// For how many ticks after the host's drawing something goes on moving.
+export function motion(now: Moment) {
+  const { delay } = rest(now)
+  if (now.strike || now.slide || delay === FRAME_MS) return 2 * TICKS
+  return now.mood === 'idle' && landing(now.phase) ? delay * TICKS / FRAME_MS : 0
+}
+
+// And what has become of it by then.
+export function later<T extends Moment>(now: T, ticks: number): T {
+  const { mood, phase, strike, slide } = now, frames = ticks / TICKS
+  if (!ticks) return now
+  if (strike) return { ...now, strike: { ...strike, frame: strike.frame + frames } }
+  if (slide) return { ...now, slide: { ...slide, frame: Math.min(SLIDE_END, slide.frame + frames) } }
+  if (mood === 'idle') return { ...now, phase: phase + ticks / motion(now) }
+  return { ...now, phase: frames < 1 ? phase : actShot(phase).next ?? phase }
+}
+
+export function scene(mood: Mood, phase: number, swing?: Strike, columns = LANE,
   height: Height = 3, { slide, belly = 0, look, pause, helpers, zeal }: Extra = {}) {
+  // Only the whip and the monitor move with every part of a frame. The poses
+  // wait for the next whole one.
+  const at = swing?.frame ?? slide?.frame ?? 0
+  const strike = swing && { ...swing, frame: Math.floor(at) }
   const age = strike ? strike.frame - IMPACT : -1
   const hit = strike !== undefined && age >= 0
   const now: Cue = { mood, phase, pause, helpers, zeal }
@@ -112,11 +150,12 @@ export function scene(mood: Mood, phase: number, strike?: Strike, columns = LANE
   let shot = calm ? watch(rest(now), look) : rest(strike && source.mood === 'idle' ? { ...source, phase: 0 } : source)
   // The hard hat comes off before the whip or the desk makes a move.
   if (!calm && shot.work && shot.tint) shot = { ...shot, sprite: [head, body, keyboard] }
-  const fold = strike ? Math.min(strike.frame, shot.work ? FRAME_COUNT - strike.frame : 6, 6) : slide ? foldOf(slide) : 0
+  const foldAt = (frame: number) => strike ? Math.min(frame, shot.work ? FRAME_COUNT - frame : 6, 6) : slide ? foldOf({ ...slide, frame }) : 0
+  const fold = foldAt(Math.floor(at))
   const work = fold < 6 ? shot.work : undefined
-  const monitor = work ? monitorWidths[fold]! : 0
+  const monitor = work ? monitorWidth(foldAt(at)) : 0
   const available = height === 1 && columns < 13 ? columns : columns - monitor
-  const rope = whipRows(!strike || (work && fold === 0) ? -1 : strike.frame, available, height, strike?.cast)
+  const rope = whipRows(!strike || (work && fold === 0) ? -1 : at, available, height, strike?.cast)
   const quip = hit && !(shot.work && strike.frame >= WHIP_END) ? strike.quip : ''
   const line = quip || (calm && shot.bubble)
   return {

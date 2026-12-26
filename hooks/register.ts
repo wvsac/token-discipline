@@ -1,7 +1,7 @@
 import type { EngineInterface, On, SessionState, Timer } from 'claude-code'
 import {
   ACTOR, FRAME_COUNT, FRAME_MS, IMPACT, LANE, SLIDE_END, foldOf, hasDesk, holdFrames,
-  createActPicker, createCelebrationPicker, createScreamPicker, createStrikePicker,
+  createActPicker, createCelebrationPicker, createIdlePicker, createScreamPicker, createStrikePicker,
   SCREAMS, type Chore, type Clip, type Mood, type Slide, type Strike,
 } from './animation.ts'
 import { actShot, cues, stroke, type ActName } from './acts.ts'
@@ -25,12 +25,14 @@ const RARE = 15
 
 let prefs = defaults
 let ready = false
+let isNew = true
 let visible = false
 let floating = false
 let session: SessionState = { status: 'idle' }
 let working = false
 let result: { mood: 'done' | 'error', start: number } | undefined
 let nextCelebration = createCelebrationPicker()
+let nextSkit = createIdlePicker()
 // The kind of work on show, the one the spinner names by now, and a request
 // that nobody has read yet.
 let chore: Chore = 'busy'
@@ -192,7 +194,7 @@ function advance() {
     if (isChore(state) && isSeam && chore !== (isUnread ? 'read' : calling)) return shift(takeUp)
     switch (state) {
       case 'busy': lastWorkPhase = phase = nextWorkPhase(phase); break
-      case 'idle': phase = nextIdlePhase(phase, Math.random, isBroke); break
+      case 'idle': phase = phase === 1 ? nextSkit(isBroke) : nextIdlePhase(phase); break
       case 'slack':
       case 'press':
       case 'read':
@@ -217,7 +219,8 @@ function protest() {
   return { name: 'picket' as const, phase: nextAct.picket() }
 }
 
-const isPlaying = () => act !== undefined && act.name !== 'settle'
+// Coming on stage and coming to rest give way to anything.
+const isPlaying = () => act !== undefined && !['settle', 'arrive'].includes(act.name)
 
 // Every change of scene passes through here. The desk slides in when the
 // new scene needs it and out when it doesn't, from wherever it stands.
@@ -225,7 +228,7 @@ function shift(edit: () => void) {
   const from = pose(), before = mood(), ending = result, last = act?.name
   edit()
   if (mood() !== before || result !== ending) enterMood(before)
-  if (act?.name === 'settle' && mood() !== 'idle') act = undefined // no time to settle
+  if (!isPlaying() && mood() !== 'idle') act = undefined // no time for that now
   let to = pose()
   const isOver = to.mood === 'idle' && from.mood !== 'idle'
   if (isOver) phase = 0
@@ -460,6 +463,9 @@ function show(isWorking: boolean) {
   working = isWorking
   enterMood()
   visible = true
+  // Claude Code has just started. Make an entrance, unless there is work already.
+  if (isNew && mood() === 'idle') act = { name: 'arrive', phase: nextAct.arrive() }
+  isNew = false
 }
 
 function forgetResult() {
@@ -765,6 +771,7 @@ export function register(on: On) {
     nextStrike = createStrikePicker()
     nextScream = createScreamPicker(Math.random, screams)
     nextCelebration = createCelebrationPicker()
+    nextSkit = createIdlePicker()
     nextAct = createActPicker()
     lastWorkPhase = undefined
     copyStart = -1

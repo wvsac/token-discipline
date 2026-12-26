@@ -212,7 +212,7 @@ const rattle = (...words: string[]) => plea(
   beg(1500, [...board(14, ...words), cup()]), beg(140, [...board(14, ...words), cup()], blink, '-_-'),
 )
 const job = [...board(14, 'WILL CODE', 'FOR TOKENS'), cup()]
-const pleas: Shot[][] = [
+const appeals: Shot[][] = [
   rattle('SPARE TOKENS?', 'PLEASE...'),
   rattle('ANYTHING HELPS', 'EVEN HAIKU'),
   // Something rolls up. It isn't quite a token.
@@ -224,24 +224,29 @@ const pleas: Shot[][] = [
     beg(2000, [...board(14, 'A SEMICOLON.', 'THANKS, DEV.'), cup()], glare, '¬_¬'),
   ),
 ]
-const starts = [...gestures, ...pleas].map(sequence => {
-  const start = idle.length
-  idle.push(...sequence)
-  return start
-})
+// Where each skit begins. The blink at 1 is the moment to pick one.
+const film = (takes: Shot[][]): readonly number[] => takes.map(shots => idle.push(...shots) - shots.length)
+export const skits = film(gestures), pleas = film(appeals)
 
-export function idleFrame(phase: number) {
-  return idle[phase] ?? idle[0]!
+export function nextIdlePhase(phase: number) {
+  const next = phase + 1
+  return next >= idle.length || skits.includes(next) || pleas.includes(next) ? 0 : next
+}
+
+// Moths, planes and petals go two cells from one pose to the next. If that is
+// what happens here, tell where all the pieces land.
+export function landing(phase: number) {
+  const { delay, props = [] } = idleFrame(phase), next = idleFrame(nextIdlePhase(phase)).props ?? []
+  const isSame = props.length === next.length && props.every(([, , text], i) => text.length === next[i]![2].length)
+  return isSame && delay <= 150 && props.some(([x], i) => Math.abs(next[i]![0] - x) > 1) ? next : undefined
+}
+
+// A phase with a fraction is a moment on the way to the next pose.
+export function idleFrame(phase: number): Shot {
+  const at = Math.floor(phase), shot = idle[at] ?? idle[0]!, goal = phase > at ? landing(at) : undefined
+  if (!goal) return shot
+  const glide = (from: number, to: number) => from + Math.round((phase - at) * (to - from))
+  return { ...shot, props: shot.props!.map(([x, y, ...look], i) => [glide(x, goal[i]![0]), glide(y, goal[i]![1]), ...look]) }
 }
 
 export const isBegging = (phase: number) => idleFrame(phase).tint !== undefined
-
-export function nextIdlePhase(phase: number, random = Math.random, isBroke = false): number {
-  if (phase === 1) {
-    // All the pleas together get the turn of one skit.
-    const usual = gestures.length, roll = random() * (usual + Number(isBroke))
-    return starts[Math.floor(roll < usual ? roll : usual + (roll - usual) * pleas.length)]!
-  }
-  const next = phase + 1
-  return next >= idle.length || starts.includes(next) ? 0 : next
-}

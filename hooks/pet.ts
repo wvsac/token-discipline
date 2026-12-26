@@ -1,7 +1,6 @@
 import type { Beneath, ClientModule } from 'claude-code'
-import { ACTOR, rest, type Look } from './actor.ts'
-import { actShot } from './acts.ts'
-import { FRAME_MS, SLIDE_END } from './animation.ts'
+import { ACTOR, type Look } from './actor.ts'
+import { TICK_MS, later, motion } from './animation.ts'
 import { artwork, GAP, isCompact, type Frame } from './frame.ts'
 
 // Find a contiguous gap in the right corner. Prefer all three rows, then
@@ -45,8 +44,8 @@ type State = {
   press?: { x: number, y: number }
   stroke?: Stroke
   isDragging?: boolean
-  // The host's frame on show, and whether it is time for the one after it.
-  tween?: { of: number, isDue: boolean }
+  // The host's drawing on show, and how many ticks ago it arrived.
+  tween?: { of: string, ticks: number }
   // Squeezed into one row, which one, and the latest try to stand up again.
   duck?: { top: number, tries: number, isRising: boolean }
 }
@@ -138,25 +137,21 @@ const pet: ClientModule<Props, State> = (props, surface) => {
     return Box({ children: [] })
   }
   if (slot.columns < 5) return Box({ children: [] })
-  // Host snapshots arrive every other frame. Fill the intervening pose
-  // locally, leaving contact and audio together on the host's even tick.
-  let { strike, slide, phase } = props
-  const beat = strike ? strike.frame : slide ? 100 + slide.frame : rest(props).delay === FRAME_MS ? 1000 + phase : undefined
-  if (beat !== undefined && !surface.isMotionReduced) {
-    if (tween?.of !== beat) {
-      update({ tween: { of: beat, isDue: false } })
-      const cancel = surface.every(FRAME_MS, () => {
-        cancel()
-        if (surface.state?.tween?.of === beat) update({ tween: { of: beat, isDue: true } })
-      })
-    } else if (tween.isDue) {
-      if (strike) strike = { ...strike, frame: strike.frame + 1 }
-      else if (slide) slide = { ...slide, frame: Math.min(SLIDE_END, slide.frame + 1) }
-      else phase = actShot(phase).next ?? phase
-    }
+  // Fill in what moves until the host draws again, but never step ahead of it.
+  // The crack and its sound belong together, on the host's own tick.
+  const span = surface.isMotionReduced ? 0 : motion(props)
+  const { strike, slide, mood, phase } = props
+  const of = strike ? 'whip ' + strike.frame : slide ? 'desk ' + slide.frame : mood + phase
+  if (span && tween?.of !== of) {
+    update({ tween: { of, ticks: 0 } })
+    const cancel = surface.every(TICK_MS, () => {
+      const now = surface.state?.tween
+      if (now?.of !== of || now.ticks + 1 >= span) return cancel()
+      update({ tween: { of, ticks: now.ticks + 1 } })
+    })
   }
   const { sprite, width, lines } = artwork(surface.elements, {
-    ...props, ...slot, strike, slide, phase, floating: true, look: surface.state?.look,
+    ...later(props, span && tween?.of === of ? tween.ticks : 0), ...slot, floating: true, look: surface.state?.look,
   })
   return Box({ marginLeft: slot.left, marginTop: slot.top, width: slot.columns, height: slot.rows,
     children: [

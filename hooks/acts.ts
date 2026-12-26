@@ -26,6 +26,16 @@ const chocolate = (x: number, y: number, turn = 0, bites = 0) => ([
 // Paws down and a blink. A cut in between goes unnoticed.
 const settle = film([''], () => [pose(100, '^v^', smile, bothPaws), pose(120, '▇█▇', blink)])
 
+// Up from behind the prompt, half a cell at a time. Anybody there? Hello!
+const chest = '▗▟▙███▟▙▖' // the eyes and the arms below them, half a cell down
+const arrive = film([''], () => [
+  pose(600, '▄█▄', '', '', ''), pose(100, '▄█▄', '', '', crouch),
+  pose(600, '<█<', '', '', lookLeft), pose(500, '>█>', '', '', lookRight), pose(120, '▇█▇', '', '', blink),
+  pose(100, '▄█▄', '', crouch, chest), pose(100, '▄█▄', '', head, body), pose(100, '▄█▄', crouch, chest, ' ▝▀▀▀▀▀▘'),
+  ...[0, 1, 2, 3].map(i => pose(170, '^v^', ' ▐^███^▌' + (i % 2 ? '▖' : '▗'), '▝▜█████▛▌', i % 2 ? feet : tuck)),
+  pose(300, '^v^', smile),
+])
+
 const snack = (line: string): Shot[] => [
   ...Array.from({ length: 18 }, (_, i) => ({ ...(i < 11 ? pose(50, '<█<', lookLeft) : pose(50, 'O█O', ' ▐O███O▌', body, tuck)),
     props: chocolate(i - 24, 2, i >> 1) })),
@@ -232,7 +242,7 @@ const teamwork = film(['TEAMWORK!', 'GOOD CREW!', 'I HELPED.'], line => [
 ])
 
 export const cues = {
-  settle, cookie, purr, picket, nope, scream, slack, caught, freeze, phew, crate: delivery, press, pop, stuffed, teamwork,
+  settle, arrive, cookie, purr, picket, nope, scream, slack, caught, freeze, phew, crate: delivery, press, pop, stuffed, teamwork,
   alms, rich, read, think, run, report, sorry,
 }
 export type ActName = keyof typeof cues

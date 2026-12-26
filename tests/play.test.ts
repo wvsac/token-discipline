@@ -1,12 +1,13 @@
 import { expect, mock, test, type Engine, type EngineCall } from 'claude-code/testing'
 import type { On, SessionMessage } from 'claude-code'
 import { FRAME_COUNT, FRAME_MS } from '../hooks/animation.ts'
+import { ENTRANCE } from './entrance.ts'
 
 const cycle = FRAME_COUNT * FRAME_MS
 const message: SessionMessage = { role: 'user', text: 'hi', toolUses: [] }
 const props = { maxColumns: 31, floatRows: 22, floatColumns: 95, isWorking: false, view: {} }
 
-async function setup($: Engine, on: On) {
+async function setup($: Engine, on: On, { opening = ENTRANCE, isWorking = false } = {}) {
   const clock = mock.clock(on)
   mock.store(on)
   const hits: number[] = [], clips: string[] = []
@@ -28,8 +29,9 @@ async function setup($: Engine, on: On) {
   await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
   const ui = await $.ui.mount({
     plugin: 'token-discipline', surface: 'terminal', component: 'BesidePrompt', requestId: 'side',
-    viewport: { isFullscreen: true, columns: 95, rows: 28 }, props,
+    viewport: { isFullscreen: true, columns: 95, rows: 28 }, props: { ...props, isWorking },
   })
+  await clock.advance(opening)
   const see = (text: RegExp) => ui.find({ in: 'pet', type: 'Text', text })
   // The host and the float keep separate clocks. Move them together.
   async function wait(ms: number) {
@@ -71,6 +73,98 @@ async function setup($: Engine, on: On) {
   })
   return { clock, ui, hits, clips, rests, see, wait, until, down, up, click, move, drag, size, command, type, change, finish }
 }
+
+test('a session opens with the mascot climbing out from behind the prompt, and only once', async ($, on) => {
+  const { ui, see, wait, rests, command, change } = await setup($, on, { opening: 0 })
+  // How many rows of it are up, counted from the prompt.
+  type Node = string | { children?: Node[] }
+  const words = (node: Node): string => typeof node === 'string' ? node : (node.children ?? []).map(words).join('')
+  const height = async () => {
+    const [, sprite] = (await ui.drawn({ in: 'pet' }) as { children: { children: Node[] }[] }).children
+    return sprite!.children.filter(row => /[^\s⠀]/.test(words(row))).length
+  }
+  const climb = [await height()]
+  for (let t = 0; t < ENTRANCE; t += 50) {
+    await wait(50)
+    expect(await see(/[a-z(╭⠿]/i)).toBeUndefined() // not a word
+    const now = await height()
+    if (now !== climb.at(-1)) climb.push(now)
+  }
+  expect(climb).toEqual([0, 1, 2, 3])
+  expect(ENTRANCE).toBeLessThan(4000)
+  expect(await rests()).toBe(true)
+  await command('whip', 'off')
+  await command('whip', 'on')
+  expect(await rests()).toBe(true)
+  await change('')
+  expect(await rests()).toBe(true)
+})
+
+test('an entrance waits for nobody, typing, a cookie or work cut it short', async ($, on) => {
+  const { until, type, wait, rests } = await setup($, on, { opening: 200 })
+  await type('x', { key: { key: 'x' } })
+  await until(/copycat/, 300)
+  await wait(4000)
+  expect(await rests()).toBe(true)
+})
+
+test('a turn that begins during the entrance finds the mascot at its desk', async ($, on) => {
+  const { see, until } = await setup($, on, { opening: 200 })
+  await $.session.state({ status: 'busy' })
+  await until(/working/, 300)
+  expect(await see(/▝▜█████|█████▛▘/)).toBeDefined()
+})
+
+test('a session that opens with Claude at work has no time for an entrance, then or later', async ($, on) => {
+  const { ui, see, wait, rests } = await setup($, on, { opening: 0, isWorking: true })
+  expect(await see(/working/)).toBeDefined()
+  await wait(500)
+  await ui.redraw(props)
+  await wait(500)
+  expect(await rests()).toBe(true)
+})
+
+test('fourteen skits at rest are fourteen different ones', async ($, on) => {
+  const { clock, see } = await setup($, on)
+  const lines = ['GOT A BUG', 'ONE HUNDRED', 'RETURN PLANE', 'NEVER MIND', 'NEEDS TESTS', 'AHHH', 'DEPRECATED', 'LA LA LAAA', 'BOO!']
+  const seen: string[] = []
+  // They take turns of about twelve seconds.
+  for (let t = 0; t < 14 * 15000 && seen.length < lines.length; t += 500) {
+    await clock.advance(500)
+    for (const line of lines) if (seen.at(-1) !== line && await see(new RegExp(line))) seen.push(line)
+  }
+  expect([...seen].sort()).toEqual([...lines].sort())
+})
+
+test('a paper plane flies on between two of the host’s drawings', async ($, on) => {
+  const { clock, ui, see } = await setup($, on)
+  let inBetween = 0
+  for (let t = 0; t < 14 * 15000 && inBetween < 5; t += 100) {
+    await clock.advance(100)
+    if (!await see(/▗▄█/)) continue
+    const before = await ui.drawn({ in: 'pet' })
+    await ui.advance(50)
+    if (JSON.stringify(await ui.drawn({ in: 'pet' })) !== JSON.stringify(before)) inBetween++
+  }
+  expect(inBetween).toBe(5)
+})
+
+test('news in mid-swing or with the desk halfway never set the drawing back', async ($, on) => {
+  const { ui, see, clock, click, wait, finish } = await setup($, on)
+  await click()
+  await clock.advance(400)
+  await ui.advance(64)
+  const swing = await ui.drawn({ in: 'pet' })
+  await finish('answer')
+  expect(await ui.drawn({ in: 'pet' })).toEqual(swing)
+  await wait(6000)
+  await ui.redraw({ ...props, isWorking: true })
+  await clock.advance(100)
+  await ui.advance(64)
+  const width = (await see(/╭/))!.text.length
+  await $.turn.start({ turnId: 'main', text: 'hi' }) // a page to read, in place of the prompt
+  expect((await see(/╭/))!.text).toHaveLength(width)
+})
 
 test('a right click and /cookie each serve one cookie, eaten to the end and without a crack', async ($, on) => {
   const { see, wait, until, down, command, hits, rests } = await setup($, on)
@@ -334,7 +428,7 @@ test('now and then a plain crack ends in a scream, the clock decides', async ($,
 test('the last straw may be a scream, the picket follows', async ($, on) => {
   const { clock, see, wait, until, clips, click } = await setup($, on)
   for (let i = 0; i < 5; i++) { await click(); await wait(cycle) }
-  await clock.advance(7) // the lucky moment
+  await clock.advance((22 - clock.now() % 15) % 15) // the lucky moment
   await click()
   await wait(cycle)
   expect(clips.at(-1)).toMatch(scream)
@@ -783,7 +877,7 @@ async function openWindow($: Engine) {
   const place = async () => {
     if (!await sky.find({ key: 'flight' })) return
     const { left, top } = (await sky.findAll({ in: 'flight', type: 'Box' })).find(box => box.props.position === 'absolute')!.props
-    return [left, top]
+    return [left, top] as [number, number]
   }
   return { band, sky, place }
 }
@@ -819,7 +913,7 @@ test('a drag carries the mascot across the whole window, then it falls, sits up 
 })
 
 test('the pointer moves the mascot in small steps, never in one jump', async ($, on) => {
-  const { wait, down, drag } = await setup($, on)
+  const { wait, down, drag, up } = await setup($, on)
   const { sky, place } = await openWindow($)
   await down()
   await drag(20)
@@ -827,15 +921,43 @@ test('the pointer moves the mascot in small steps, never in one jump', async ($,
   await sky.advance(500)
   await drag(-40, -10)
   await wait(100)
-  let last = (await place())!, steps = 0
-  for (let i = 0; i < 20; i++) {
-    await sky.advance(FRAME_MS)
-    const next = (await place())!
-    if (next[0] !== last[0]) steps++
-    last = next
-  }
+  const { last, leaps } = await film(20)
   expect(last).toEqual([16, 10])
-  expect(steps).toBeGreaterThan(4)
+  expect(leaps.filter(([x]) => x).length).toBeGreaterThan(4)
+  // A steady hand is heard of every tenth of a second. The mascot keeps up
+  // with even steps, its legs trailing behind it all the way.
+  let strides: number[] = []
+  const legs = new Set<string>()
+  for (let x = -40; x < 0; x += 4) {
+    await drag(x, -10)
+    await wait(100)
+    const { leaps, sprites } = await film(6)
+    strides.push(...leaps.map(([x]) => x!))
+    if (x > -36) for (const sprite of sprites) legs.add(sprite.at(-1)!)
+  }
+  expect(Math.max(...strides)).toBe(1)
+  expect([...legs].map(row => row.trimEnd())).toEqual([' 🬀🬀 🬁🬁'])
+  // It falls a row or two at a time and runs home in short steps.
+  await up()
+  await wait(100)
+  const { leaps: fall } = await film(400)
+  expect(Math.max(...fall.map(([, y]) => y!))).toBeLessThanOrEqual(2)
+  expect(Math.max(...fall.map(([x]) => x!))).toBeLessThanOrEqual(2)
+
+  // One drawing after another, as far as the mascot is still up in the air.
+  async function film(ticks: number) {
+    let last = (await place())!
+    const leaps: number[][] = [], sprites: string[][] = []
+    for (let i = 0; i < ticks; i++) {
+      await sky.advance(16)
+      const next = await place()
+      if (!next) break
+      leaps.push([Math.abs(next[0]! - last[0]!), next[1]! - last[1]!])
+      sprites.push((await sky.findAll({ in: 'flight', type: 'Text' })).map(({ text }) => text))
+      last = next
+    }
+    return { last, leaps, sprites }
+  }
 })
 
 test('grabbing the mascot never raises the whip, letting go without a pull does', async ($, on) => {

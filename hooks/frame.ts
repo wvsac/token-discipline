@@ -39,7 +39,8 @@ export function painter({ Box, Text }: Kit, floating = false) {
         text(face[3]!, BODY),
       ] })
     }
-    return text(floating ? row.replaceAll(' ', '⠀') : row, BODY)
+    // A button shows its label in place of a blank card, hence the blank Braille.
+    return text(floating || !row.trim() ? row.replaceAll(' ', '⠀') : row, BODY)
   }
   return { text, paint }
 }
@@ -54,7 +55,7 @@ export function artwork(kit: Kit, view: Frame) {
   const width = Math.min(LANE, columns - size - GAP)
   const { actor, rope, caption, bubble, label, compact, work, fold, monitor, props, tint } =
     scene(mood, phase, strike, width, small ? 1 : 3, view)
-  const ink = strike?.frame === IMPACT ? '#ffebad' : AMBER
+  const ink = strike && Math.floor(strike.frame) === IMPACT ? '#ffebad' : AMBER
   const sprite = small ? [paint(size === 3 ? compact : '█' + compact + '█')]
     : actor.map((row, i) => tint[i] ? text(row, tint[i]) : paint(row))
   if (work && !small && fold <= 1) {
@@ -96,9 +97,11 @@ export function artwork(kit: Kit, view: Frame) {
     }
     const row = pieces.filter(piece => piece[1] === y && piece[2] && width + piece[0] >= 0).sort((a, b) => a[0] - b[0])
     for (const [x, , value, color, background] of row) {
-      skip(width + x)
-      cells.push(text(value, color, background))
-      at = width + x + [...value].length
+      // Things in flight may cross. What is in the way hides a part of them.
+      const start = Math.max(at, width + x), shown = [...value].slice(start - width - x)
+      skip(start)
+      cells.push(text(shown.join(''), color, background))
+      at = start + shown.length
     }
     skip(width)
     return Box({ children: cells })

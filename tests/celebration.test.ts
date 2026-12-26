@@ -2,6 +2,7 @@ import { expect, mock, test, type Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import { celebrationFrame, celebrationStarts } from '../hooks/actor.ts'
 import { ACTOR, createCelebrationPicker, scene } from '../hooks/animation.ts'
+import { ENTRANCE } from './entrance.ts'
 
 test('all four gestures and twenty lines shuffle without repeats and settle on a held pose', () => {
   const pick = createCelebrationPicker(() => 0.6)
@@ -53,6 +54,7 @@ async function setup($: Engine, on: On) {
     component: 'AbovePrompt', plugin: 'token-discipline', surface: 'terminal', requestId: 'band',
     viewport: { columns: 80, rows: 24 }, props,
   })
+  await clock.advance(ENTRANCE)
   const bubble = async () => (await ui.find({ type: 'Text', text: /\(.+\)›/ }))?.text.trim()
   let turn = 0
   const finish = (reason: 'answer' | 'error' | 'aborted', agentId?: string) => $.turn.complete({

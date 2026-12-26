@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 import { actor, rest, stuff, watch } from '../hooks/actor.ts'
-import { idleFrame, nextIdlePhase } from '../hooks/idle.ts'
+import { idleFrame, nextIdlePhase, pleas, skits } from '../hooks/idle.ts'
 import type { Shot } from '../hooks/sprites.ts'
-import { createStrikePicker, type Strike } from '../hooks/animation.ts'
+import { FRAME_MS, TICKS, createIdlePicker, createStrikePicker, motion, type Strike } from '../hooks/animation.ts'
 
 test('idle starts with the supplied short-legged logo and blinks without moving its feet', () => {
   const normal = [' ▐▛███▜▌ ', '▝▜█████▛▘', '  🬀🬀 🬁🬁  ']
@@ -14,8 +14,8 @@ test('idle starts with the supplied short-legged logo and blinks without moving 
 })
 
 test('idle glances, waves or naps after a pause, then returns to rest', () => {
-  for (const [roll, sign] of [[0, '▐▜██▛█▌'], [0.5, '▌▗'], [0.999, '▐-███-▌']] as const) {
-    let phase = nextIdlePhase(1, () => roll)
+  for (const [start, sign] of [[skits[0], '▐▜██▛█▌'], [skits[7], '▌▗'], [skits.at(-1), '▐-███-▌']] as const) {
+    let phase = start!
     const story: string[] = []
     expect(actor('idle', phase)).toEqual(actor('idle', 0))
     expect(idleFrame(phase).delay).toBeGreaterThan(2000)
@@ -34,11 +34,8 @@ test('idle glances, waves or naps after a pause, then returns to rest', () => {
 })
 
 test('every idle skit opens with a long rest, keeps its footprint and hands the stage back', () => {
-  const openings = new Set<number>()
-  for (let i = 0; i < 180; i++) {
-    let phase = nextIdlePhase(1, () => i % 90 / 90, i >= 90)
-    if (openings.has(phase)) continue
-    openings.add(phase)
+  expect([skits.length, pleas.length]).toEqual([14, 3])
+  for (let phase of [...skits, ...pleas]) {
     expect(idleFrame(phase)).toMatchObject({ sprite: idleFrame(0).sprite })
     expect(idleFrame(phase).delay).toBeGreaterThan(2000)
     let steps = 0
@@ -49,34 +46,31 @@ test('every idle skit opens with a long rest, keeps its footprint and hands the 
       expect(++steps).toBeLessThan(36)
     }
   }
-  expect(openings.size).toBe(14 + 3)
 })
 
-// Everything that one roll of the dice brings on.
-function skit(roll: number, isBroke?: boolean) {
+function skit(start: number) {
   const shots: Shot[] = []
-  for (let phase = nextIdlePhase(1, () => roll, isBroke); phase; phase = nextIdlePhase(phase)) shots.push(idleFrame(phase))
+  for (let phase = start; phase; phase = nextIdlePhase(phase)) shots.push(idleFrame(phase))
   return shots
 }
 test('a nap takes its time and never looks frozen', () => {
-  const asleep = skit(0.999).filter(({ sprite }) => sprite[1] === ' ▐-███-▌')
+  const asleep = skit(skits.at(-1)!).filter(({ sprite }) => sprite[1] === ' ▐-███-▌')
   expect(asleep.reduce((ms, { delay }) => ms + delay, 0)).toBeGreaterThan(10000)
   expect(Math.max(...asleep.map(({ delay }) => delay))).toBeLessThanOrEqual(1200)
   expect(new Set(asleep.map(({ sprite }) => sprite[0])).size).toBe(2) // the chest rises and falls
 })
 
-const rolls = Array.from({ length: 90 }, (_, i) => (i + 0.5) / 90)
 const begs = (shots: Shot[]) => shots.some(({ props = [] }) => props.some(([, , text]) => text === '▙▟'))
 
 test('idle time brings planes, ducks, towers, flowers, songs and a fright, each to its punchline', () => {
-  const lines = rolls.map(roll => skit(roll).flatMap(({ bubble = '', props = [] }) => [bubble, ...props.map(([, , text]) => text)]).join(' '))
+  const lines = skits.map(start => skit(start).flatMap(({ bubble = '', props = [] }) => [bubble, ...props.map(([, , text]) => text)]).join(' '))
   for (const line of ['RETURN PLANE;', 'OH. NEVER MIND.', 'NEEDS TESTS.', 'DEPRECATED.', '♪', 'BOO!']) {
     expect([line, lines.some(text => text.includes(line))]).toEqual([line, true])
   }
 })
 
 test('nothing in an idle skit leaps, it moves two cells and a row at most', () => {
-  for (const isBroke of [false, true]) for (const shots of rolls.map(roll => skit(roll, isBroke))) {
+  for (const shots of [...skits, ...pleas].map(skit)) {
     for (const [i, { props = [] }] of shots.entries()) for (const [x, y, text, color] of props) {
       // Follow whatever is there exactly once in both frames.
       const same = (list: Shot['props'] = []) => list.filter(piece => piece[2] === text && piece[3] === color)
@@ -88,15 +82,48 @@ test('nothing in an idle skit leaps, it moves two cells and a row at most', () =
   }
 })
 
+test('whatever flies goes one cell at a time, with the float drawing what lies between two poses', () => {
+  const still = [...skits, ...pleas].filter(start => skit(start).every((_, i) => !motion({ mood: 'idle', phase: start + i })))
+  let flights = 0
+  for (const start of [...skits, ...pleas]) for (let phase = start; phase; phase = nextIdlePhase(phase)) {
+    const ticks = motion({ mood: 'idle', phase }), { delay, props = [], sprite, bubble } = idleFrame(phase)
+    if (!ticks) continue
+    flights++
+    expect(ticks).toBe(delay * TICKS / FRAME_MS) // it takes just as long
+    const path = Array.from({ length: ticks }, (_, i) => idleFrame(phase + i / ticks))
+    expect(path[0]!.props).toEqual(props)
+    for (const shot of path) expect([shot.sprite, shot.bubble]).toEqual([sprite, bubble])
+    for (const [i, shot] of [...path, idleFrame(phase + 1)].entries()) for (const [n, [x, y, text]] of shot.props!.entries()) {
+      const [lastX, lastY] = (path[i - 1] ?? shot).props![n]!
+      expect([text, Math.abs(x - lastX) <= 1 && Math.abs(y - lastY) <= 1]).toEqual([text, true])
+    }
+  }
+  expect(flights).toBeGreaterThan(30)
+  expect(still).toHaveLength(17 - 5) // a moth, a plane, a tower, a flower and a semicolon
+})
+
+test('the skits come round like a shuffled deck, each once before any comes again', () => {
+  for (const roll of [0, 0.48, 0.999]) {
+    const next = createIdlePicker(() => roll), turns = Array.from({ length: skits.length * 4 }, () => next(false))
+    for (let i = 0; i < turns.length; i += skits.length) {
+      expect(turns.slice(i, i + skits.length).sort((a, b) => a - b)).toEqual([...skits])
+      if (i) expect(turns[i]).not.toBe(turns[i - 1])
+    }
+  }
+})
+
 test('begging is one idle skit in fifteen, and only while a limit is nearly spent', () => {
-  expect(rolls.filter(roll => begs(skit(roll)))).toEqual([])
-  const pleas = rolls.map(roll => skit(roll, true)).filter(begs)
-  expect(pleas).toHaveLength(90 / 15)
-  expect(new Set(pleas.map(shots => JSON.stringify(shots))).size).toBe(3) // with a choice of signs
+  const rolls = Array.from({ length: 90 }, (_, i) => (i + 0.5) / 90)
+  const draw = (isBroke: boolean) => rolls.map(roll => createIdlePicker(() => roll)(isBroke)).filter(start => pleas.includes(start))
+  expect(draw(false)).toEqual([])
+  expect(draw(true)).toHaveLength(90 / 15)
+  const next = createIdlePicker(() => 0) // the worst of luck, with a choice of signs
+  expect(new Set([next(true), next(true), next(true)])).toEqual(new Set(pleas))
 })
 
 test('a beggar keeps its own body and color, and only the hat on top is new', () => {
-  for (const shots of rolls.map(roll => skit(roll, true)).filter(begs)) {
+  expect([...skits, ...pleas].filter(start => begs(skit(start)))).toEqual([...pleas])
+  for (const shots of pleas.map(skit)) {
     expect(shots.some(({ tint }) => tint?.[0])).toBe(true)
     for (const { sprite, tint = [] } of shots) {
       expect(tint.slice(1).filter(Boolean)).toEqual([])

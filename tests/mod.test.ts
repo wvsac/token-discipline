@@ -1,6 +1,7 @@
 import { test, expect, mock, type Engine, type EngineCall } from 'claude-code/testing'
 import type { On, SessionInfo } from 'claude-code'
 import { FRAME_MS, FRAME_COUNT, IMPACT } from '../hooks/animation.ts'
+import { ENTRANCE } from './entrance.ts'
 
 const impactTime = FRAME_MS * IMPACT
 const cycle = FRAME_MS * FRAME_COUNT
@@ -404,6 +405,7 @@ test('the approach region changes the gaze, never strikes, and lets typing conti
   on('audio.play', () => { hits++; return { value: undefined } })
   await start($)
   const ui = await $.ui.mount(band)
+  await clock.advance(ENTRANCE)
   expect(await ui.find({ key: 'watch' })).toMatchObject({ props: { width: 16, height: 3 } })
   await ui.pointer({ type: 'move', x: 2, y: 1 })
   expect(await ui.find({ text: /▐▜██▛█▌/ })).toBeDefined()
@@ -463,6 +465,7 @@ test('a resize drops any mouse reaction and leaves the compact face clickable', 
   mock.store(on, { preferences: { muted: true } })
   await start($)
   const ui = await $.ui.mount(band)
+  await clock.advance(ENTRANCE)
   await ui.pointer({ type: 'move', x: 14, y: 0 })
   expect(await ui.find({ text: /▐▜██▛█▌/ })).toBeDefined()
   await ui.redraw({ ...band.props, bodyColumns: 25 })
@@ -481,6 +484,7 @@ test('the mascot remains clickable while its leading hover and focus bar is clip
   mock.store(on, { preferences: { muted: true } })
   await start($)
   const ui = await $.ui.mount(band)
+  await clock.advance(ENTRANCE)
   for (const bodyColumns of [75, 28, 27, 16, 5]) {
     await ui.redraw({ ...band.props, bodyColumns })
     const size = bodyColumns >= 28 ? 9 : bodyColumns >= 6 ? 5 : 3
@@ -564,11 +568,12 @@ test('a late PipeWire failure cannot trigger a second player after recovery', as
 })
 
 test('the supplied three-line logo retains its spacing and transparent cutouts', async ($, on) => {
-  host(on)
+  const { clock } = host(on)
   mock.store(on)
   await start($)
   for (const bodyColumns of [75, 36]) {
     const ui = await $.ui.mount({ ...band, props: { ...band.props, bodyColumns } })
+    await clock.advance(ENTRANCE) // it climbs on stage only once
     for (const text of [' ▐▛███▜▌ ', '▝▜█████▛▘', '  🬀🬀 🬁🬁  ']) {
       const row = await ui.find({ type: 'Text', text })
       expect(row).toMatchObject({ props: { color: '#c8614e' } })

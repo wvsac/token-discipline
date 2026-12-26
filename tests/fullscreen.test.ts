@@ -1,6 +1,7 @@
 import { expect, mock, test, type Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import { FRAME_COUNT, FRAME_MS, IMPACT } from '../hooks/animation.ts'
+import { ENTRANCE } from './entrance.ts'
 
 const terminal = {
   plugin: 'token-discipline', surface: 'terminal',
@@ -16,11 +17,13 @@ async function setup($: Engine, on: On) {
   on('command.register', ($, e) => ({ value: { command: e.name } }))
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.info', () => ({ value: { platform: 'macos', transcriptPath: '' } }))
-  on('audio.play', () => { hits.push(clock.now()); return { value: undefined } })
+  const now = () => clock.now() - ENTRANCE
+  on('audio.play', () => { hits.push(now()); return { value: undefined } })
   await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
   const ui = await $.ui.mount({ ...terminal, component: 'BesidePrompt', requestId: 'side', props })
   const find = (text: RegExp) => ui.find({ in: 'pet', type: 'Text', text })
-  return { clock, ui, hits, find }
+  await clock.advance(ENTRANCE)
+  return { clock, now, ui, hits, find }
 }
 
 test('fullscreen leaves the collapsible band empty and takes no prompt columns', async ($, on) => {
@@ -40,7 +43,7 @@ test('fullscreen leaves the collapsible band empty and takes no prompt columns',
 })
 
 test('a left press on the floating mascot and /whip each trigger one synchronized strike', async ($, on) => {
-  const { ui, find, clock, hits } = await setup($, on)
+  const { ui, find, clock, now, hits } = await setup($, on)
   await ui.pointer({ type: 'move', x: 10, y: 1 })
   expect(await find(/▐▜██▛█▌/)).toBeDefined()
   await ui.pointer({ type: 'move', x: 22, y: 1 })
@@ -58,12 +61,12 @@ test('a left press on the floating mascot and /whip each trigger one synchronize
   await ui.redraw({ ...props, isWorking: true })
   await clock.advance(300) // the desk slides in first
   expect(await find(/⠿/)).toBeDefined()
-  const now = clock.now()
+  const second = now()
   await $.command.run({ command: 'whip', args: '', origin: { kind: 'composer' },
     presentation: { isFullscreen: true, columns: 95 } })
   await clock.advance(impact)
   expect(await find(/✷/)).toBeDefined()
-  expect(hits).toEqual([impact * 2, now + impact])
+  expect(hits).toEqual([impact * 2, second + impact])
 })
 
 test('a float yields to conversation text and recovers after clearing or resizing', async ($, on) => {
@@ -102,4 +105,33 @@ test('the client draws intermediate poses without triggering a second impact', a
   await ui.advance(2000)
   expect(await find(/working/)).toBeDefined()
   expect(hits).toEqual([impact])
+})
+
+test('the float fills in what lies between two of the host’s drawings, but leaves the crack to the host', async ($, on) => {
+  const { ui, clock, hits, find } = await setup($, on)
+  await ui.pointer({ type: 'down', button: 'left', x: 29, y: 1 })
+  await ui.pointer({ type: 'up', button: 'left', x: 29, y: 1 })
+  await clock.advance(impact - 100) // the last drawing before the crack
+  const seen = new Set<string>()
+  for (let i = 0; i < 5; i++) {
+    await ui.advance(16)
+    seen.add(JSON.stringify(await ui.drawn({ in: 'pet' })))
+  }
+  expect(seen.size).toBe(5)
+  for (let i = 0; i < 40; i++) { // a host that takes its time
+    await ui.advance(16)
+    expect(await find(/✷|OUCH|▐>   O   <▌/)).toBeUndefined()
+  }
+  expect(hits).toHaveLength(0)
+  await clock.advance(100)
+  expect(await find(/✷/)).toBeDefined()
+  expect(hits).toHaveLength(1)
+  await clock.advance(FRAME_COUNT * FRAME_MS)
+  await ui.setMotionReduced(true)
+  await ui.pointer({ type: 'down', button: 'left', x: 29, y: 1 })
+  await ui.pointer({ type: 'up', button: 'left', x: 29, y: 1 })
+  await clock.advance(200)
+  const still = await ui.drawn({ in: 'pet' })
+  await ui.advance(80)
+  expect(await ui.drawn({ in: 'pet' })).toEqual(still) // nothing extra for those who ask for less
 })

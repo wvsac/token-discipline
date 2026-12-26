@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 import { CASTS, WHIP_END, whipRows } from '../hooks/whip.ts'
 import { nextWorkPhase, workFrame } from '../hooks/work.ts'
 import {
-  ACTOR, FRAME_COUNT, FRAME_MS, IMPACT, LANE, QUIPS, REACTIONS, VOICES,
+  ACTOR, FRAME_COUNT, FRAME_MS, IMPACT, LANE, QUIPS, REACTIONS, SLIDE_END, VOICES,
   holdFrames, scene, createScreamPicker, createStrikePicker, type Strike,
 } from '../hooks/animation.ts'
 import { actShot } from '../hooks/acts.ts'
@@ -107,6 +107,25 @@ test('the monitor, keys and paws fold away and return around the same paused cod
       for (const row of shot.rope) expect(row.length + shot.monitor).toBeLessThanOrEqual(width)
       expect(holdFrames({ ...first, frame }, true)).toBe(1)
     }
+  }
+})
+
+test('a part of a frame moves the whip and the monitor, the poses wait for the next whole one', () => {
+  for (const mood of ['busy', 'idle'] as const) for (const frame of frames) for (const part of [1 / 3, 2 / 3]) {
+    const whole = scene(mood, 4, { ...first, frame }), between = scene(mood, 4, { ...first, frame: frame + part })
+    for (const key of ['actor', 'bubble', 'compact', 'fold'] as const) expect(between[key]).toEqual(whole[key])
+    expect(between.work).toEqual(whole.work)
+  }
+  // On its way in, out or around a whip the monitor goes two cells at a time.
+  const thirds = (last: number) => Array.from({ length: last * 3 + 1 }, (_, i) => i / 3)
+  const from = { mood: 'busy', phase: 4 } as const
+  for (const widths of [
+    thirds(SLIDE_END).map(frame => scene('idle', 0, undefined, LANE, 3, { slide: { frame, from } }).monitor),
+    thirds(SLIDE_END).map(frame => scene('busy', 4, undefined, LANE, 3, { slide: { frame } }).monitor).reverse(),
+    thirds(6).map(frame => scene('busy', 4, { ...first, frame }).monitor),
+  ]) {
+    expect([widths[0], widths.at(-1)]).toEqual([16, 0])
+    for (const [i, width] of widths.entries()) if (i) expect([width, widths[i - 1]! - width >= 0 && widths[i - 1]! - width <= 2]).toEqual([width, true])
   }
 })
 

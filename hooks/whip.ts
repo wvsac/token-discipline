@@ -121,12 +121,12 @@ export type Height = 1 | 3 | 4
 
 export function whipRows(frame: number, columns: number, height: Height, cast: Cast = 'classic'): string[] {
   if (columns <= 0 || frame < 0 || frame >= WHIP_END) return Array<string>(height).fill('')
-  const eyeRow = height === 1 ? 0 : 1
-  if (columns === 1) return Array.from({ length: height }, (_, i) => frame === IMPACT && i === eyeRow ? '✷' : '')
+  const eyeRow = height === 1 ? 0 : 1, isCrack = Math.floor(frame) === IMPACT
+  if (columns === 1) return Array.from({ length: height }, (_, i) => isCrack && i === eyeRow ? '✷' : '')
   const knots = cast === 'classic' ? shape(frame, classic)
     : cast === 'scoop' ? shape(frame, scoop) : ripple(frame, cast === 'corkscrew')
   const cells = new Uint16Array(columns * height)
-  const right = columns * 2 - (frame === IMPACT ? 1 : 3)
+  const right = columns * 2 - (isCrack ? 1 : 3)
   const top = height > 1 && frame >= IMPACT ? 4 : 0 // clear the speech bubble
   const dot = (x: number, y: number, grip = false) => {
     const index = (y >> 2) * columns + (x >> 1)
@@ -161,7 +161,7 @@ export function whipRows(frame: number, columns: number, height: Height, cast: C
       const mask = cells[row * columns + col]
       line += mask ? glyph(mask) : ' '
     }
-    if (frame === IMPACT && row === eyeRow) line = line.slice(0, -1) + '✷'
+    if (isCrack && row === eyeRow) line = line.slice(0, -1) + '✷'
     return line.trimEnd()
   })
 }

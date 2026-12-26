@@ -41,6 +41,7 @@ Restart Claude Code to load the update.
 
 ![The mascot reads, thinks and works in a hard hat, purrs, eats a cookie, goes on strike, watches cat videos and begs for tokens.](assets/play.gif)
 
+- When Claude Code starts, it climbs out from behind the prompt, looks around and waves.
 - It works along with Claude: glasses on for your request, a paw on the chin for thinking, a hard hat while a tool runs and typing for the rest.
 - When Claude finishes or needs an answer while you are in another window, it calls “yoo-hoo” once and reports when you are back.
 - About one crack in fifteen ends in a long scream. A crack over a cookie or in the middle of petting always does. To use screams of your own, run `node scripts/own-screams.mjs clip.mp4` (needs ffmpeg). They stay in `assets/local`, which git ignores.
@@ -51,9 +52,9 @@ Restart Claude Code to load the update.
 - The belly grows with the context. Compaction squeezes it flat.
 - Brisk typing sets the keyboard on fire, a held Backspace brings out the eraser and a paste arrives in a crate.
 - Press Esc to see it freeze.
-- Left alone, it finds something to do. It fishes for bugs, explains them to a rubber duck, builds towers, sings and naps.
+- Left alone, it finds something to do. It fishes for bugs, explains them to a rubber duck, builds towers, sings and naps. Every skit gets its turn before any comes round again.
 
-Petting, dragging and right-clicking work in fullscreen only. The cat videos and the call need a terminal that reports focus.
+Petting, dragging and right-clicking work in fullscreen only, and everything moves more smoothly there. The cat videos and the call need a terminal that reports focus.
 
 ## Privacy
 
