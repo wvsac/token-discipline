@@ -94,7 +94,9 @@ export function rest({ mood, phase, pause, helpers = 0, zeal }: Cue): Shot {
     case 'press':
     case 'read':
     case 'think':
-    case 'run': return actShot(phase)
+    case 'run':
+    case 'type':
+    case 'phone': return actShot(phase)
     case 'crew': return crewShot(phase, helpers)
     case 'copy':
     case 'busy': {

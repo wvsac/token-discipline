@@ -2,7 +2,7 @@ import { expect, mock, test, type Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import { celebrationFrame, celebrationStarts } from '../hooks/actor.ts'
 import { ACTOR, createCelebrationPicker, scene } from '../hooks/animation.ts'
-import { ENTRANCE } from './entrance.ts'
+import { ENTRANCE, SUNDAY } from './entrance.ts'
 
 test('all four gestures and twenty lines shuffle without repeats and settle on a held pose', () => {
   const pick = createCelebrationPicker(() => 0.6)
@@ -41,7 +41,7 @@ test('all four gestures and twenty lines shuffle without repeats and settle on a
 })
 
 async function setup($: Engine, on: On) {
-  const clock = mock.clock(on)
+  const clock = mock.clock(on, { now: SUNDAY })
   mock.store(on)
   on('command.register', ($, e) => ({ value: { command: e.name } }))
   on('session.start', ($, e) => ({ cwd: e.cwd }))

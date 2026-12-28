@@ -1,22 +1,9 @@
+import { desk, hangup, kinds, lift, phone } from './chores.ts'
+import { actShot, film, reel } from './reel.ts'
 import {
-  AMBER, BROWN, CARDBOARD, CREAM, FRAME, PINK, SMOKE, blink, body, bothPaws, cheer, crouch, feet, glare, handsUp, head, keyboard,
-  leftPaw, lookLeft, lookRight, lookUp, pose, rightPaw, screaming, smile, tuck, YELLOW, type Piece, type Shot,
+  AMBER, BROWN, CARDBOARD, CREAM, FRAME, PINK, SMOKE, blink, body, bothPaws, bowler, cheer, crouch, feet, glare, handsUp, head, keyboard,
+  leftPaw, lookLeft, lookRight, lookUp, pose, rightPaw, screaming, smile, splay, tuck, type Piece, type Shot,
 } from './sprites.ts'
-
-// Short scenes that play over whatever else is going on. All of them lie on
-// one reel, so a single number tells the host and the float what to draw.
-export const reel: (Shot & { next?: number })[] = []
-
-// Add one take for each line. An act ends with its last shot, unless it
-// goes on to another place on the reel.
-function film(lines: string[], shoot: (line: string) => Shot[], onward?: (start: number) => number) {
-  return lines.map(line => {
-    const start = reel.length
-    const take = shoot(line)
-    take.forEach((shot, i) => reel.push({ ...shot, next: i < take.length - 1 ? start + i + 1 : onward?.(start) }))
-    return start
-  })
-}
 
 const DOUGH = '#d9a066'
 const chocolate = (x: number, y: number, turn = 0, bites = 0) => ([
@@ -26,6 +13,8 @@ const chocolate = (x: number, y: number, turn = 0, bites = 0) => ([
 // Paws down and a blink. A cut in between goes unnoticed.
 const settle = film([''], () => [pose(100, '^v^', smile, bothPaws), pose(120, '▇█▇', blink)])
 
+export { actShot, reel }
+
 // Up from behind the prompt, half a cell at a time. Anybody there? Hello!
 const chest = '▗▟▙███▟▙▖' // the eyes and the arms below them, half a cell down
 const arrive = film([''], () => [
@@ -34,6 +23,50 @@ const arrive = film([''], () => [
   pose(100, '▄█▄', '', crouch, chest), pose(100, '▄█▄', '', head, body), pose(100, '▄█▄', crouch, chest, ' ▝▀▀▀▀▀▘'),
   ...[0, 1, 2, 3].map(i => pose(170, '^v^', ' ▐^███^▌' + (i % 2 ? '▖' : '▗'), '▝▜█████▛▌', i % 2 ? feet : tuck)),
   pose(300, '^v^', smile),
+])
+
+// Five o'clock. Hat, briefcase and down the stairs behind the prompt, with a
+// farewell for those who stay. The sign holds until somebody needs a mascot.
+const LEATHER = '#9a6540'
+const briefcase: Piece[] = [[-5, 1, '▗▄▖', LEATHER], [-6, 2, '██', LEATHER], [-4, 2, '·', CREAM, LEATHER], [-3, 2, '██', LEATHER]]
+const sneak = (delay: number, down: number, face: string, props: Piece[] = [], label = 'shh...'): Shot => ({
+  ...pose(delay, '¬_¬', ...(['', '', '', bowler, face, leftPaw].slice(3 - down) as [string, string, string])),
+  tint: [0, 1, 2].map(y => y === down ? SMOKE : undefined), props: [...lift(briefcase, down), ...props], label,
+})
+const farewell: Piece[] = [[-14, 0, '(CARPE DIEM,', CREAM], [-8, 1, 'PEOPLE)›', CREAM]]
+const notice = (line: string): Piece[] => [[-14, 0, '  GONE HOME  ', BROWN, CARDBOARD], [-14, 1, line, BROWN, CARDBOARD], [-8, 2, '█', '#8a6a45']]
+const nobody = (delay: number, props: Piece[] = [], label = ''): Shot => ({ ...pose(delay, '   ', '', '', ''), props, label })
+const exit = film(['BACK TOMORROW', ' BACK MONDAY '], line => [
+  pose(400, '°█°', lookUp), { ...pose(1300, 'O_O', ' ▐O███O▌'), bubble: 'FIVE O’CLOCK!' },
+  { ...sneak(100, 0, lookLeft), props: lift(briefcase, 1) },
+  sneak(500, 0, lookLeft, [[-8, 0, 'shh...']]), sneak(500, 0, lookRight, [[-8, 0, 'shh...']]),
+  sneak(500, 1, lookLeft, [[-8, 0, 'tip...']]), sneak(350, 1, lookRight),
+  ...[0, 1, 2, 3].map(beat => sneak(350, 1, beat % 2 ? ' ▐^███^▌' : ' ▐^█o█^▌', farewell, 'carpe diem, people')),
+  // A tip of the hat.
+  { ...sneak(350, 1, ' ▐^███^▌', farewell, 'carpe diem, people'), sprite: [bowler, '', ' ▐^███^▌'], tint: [SMOKE] },
+  sneak(400, 1, ' ▐^███^▌', farewell, 'carpe diem, people'), sneak(500, 2, '', [[-8, 0, 'toe...']]), nobody(500),
+  ...[2, 1].map(down => nobody(100, lift(notice(line), down))), nobody(0, notice(line), 'gone home'),
+])
+const busted = film([''], () => [
+  sneak(350, 0, ' ▐O███O▌'), { ...pose(1500, '°o°', ' ▐°█o█°▌', bothPaws), bubble: 'JUST STRETCHING' },
+  pose(200, '^-^', smile, bothPaws, tuck), pose(120, '▇█▇', blink),
+])
+const back = film([''], () => [
+  pose(100, 'O_O', '', '', crouch), pose(100, 'O_O', '', crouch, chest), pose(100, 'O_O', ' ▐O███O▌'),
+  { ...pose(1500, 'O_O', ' ▐O█o█O▌', bothPaws, tuck), bubble: 'I NEVER LEFT!' }, pose(120, '▇█▇', blink),
+])
+
+// The conversation has been cleared, and so has the mascot. One flash and
+// nobody is home. The boss has to be introduced again.
+const WHITE = '#ffffff'
+const amnesia = film(['HAVE WE MET?', 'WHO ARE YOU?', 'IS THIS VIM?', 'AM I AN AGENT?'], line => [
+  { ...pose(200, 'O_O', ' ▐O███O▌'), props: [[-3, 0, '✷', CREAM]] },
+  { ...pose(150), tint: [WHITE, WHITE, WHITE], props: [[-3, 0, '✷', WHITE]] },
+  ...[0, 1, 2, 3].map((beat): Shot => ({ ...pose(300, '@_@', beat % 2 ? ' ▐°█~█@▌' : ' ▐@█~█°▌', body, beat % 2 ? splay : tuck),
+    props: [[-3 - beat % 2, beat % 2, '*', CREAM], [-7 + beat % 2, 1 - beat % 2, '·', AMBER]], label: '...' })),
+  pose(120, '▇█▇', blink), pose(450, '<█<', lookLeft), pose(450, '>█>', lookRight),
+  { ...pose(1500, 'o_o', ' ▐o███o▌', leftPaw), bubble: line },
+  pose(120, '▇█▇', blink), { ...pose(1300, '^v^', smile, bothPaws), bubble: 'OH. HI, BOSS!' },
 ])
 
 const snack = (line: string): Shot[] => [
@@ -111,7 +144,6 @@ const scream = film([''], () => [
   { ...pose(500, '¬_¬', glare), caption: 'ahem.' },
 ])
 
-const desk = { code: '', key: null, head, arms: body, blink: false, delay: 0 }
 const videos = (delay: number, picture: string, compact: string, face: string, arms = body): Shot =>
   ({ ...pose(delay, compact, face, arms, keyboard), label: picture, work: { ...desk, title: 'cat videos', picture } })
 
@@ -122,41 +154,6 @@ const slack = film([''], () => [
   videos(1300, '(=^.^=)', '^-^', cheer), videos(900, '(=-.-=)', '^-^', cheer),
   videos(1300, '(=^.^=)', '^-^', smile), videos(1100, '(=^o^=)', '^o^', ' ▐^█o█^▌', '▗▜█████▛▖'),
 ], start => start + 2)
-
-// What Claude is busy with, besides typing. Every round has a blink in it, and
-// only there may one kind of work give way to another.
-const job = (title: string, compact: string) =>
-  (delay: number, picture: string, face: string, arms = body, keys: Partial<typeof desk> & { secondKey?: number } = {}): Shot =>
-    ({ ...pose(delay, compact, face, arms, keyboard), label: title, work: { ...desk, title, picture, ...keys } })
-
-// Glasses on, page by page. The whole head turns with the lines.
-const reading = job('reading', 'o-o')
-const read = film([''], () => ['≡≡≡≡≡ │ ≡≡≡≡≡', '≡≡≡≡  │ ≡≡   ', '≡≡≡≡≡ │ ≡≡≡≡ '].flatMap(page => [
-  reading(130, page, blink), reading(750, page, ' ▐O-O██▌'), reading(250, page, ' ▐█O-O█▌'), reading(750, page, ' ▐██O-O▌'),
-  reading(120, page.slice(0, 5) + ' ╱      ', ' ▐█O-O█▌', rightPaw), reading(120, '      ╲ ' + page.slice(0, 5), ' ▐█O-O█▌', leftPaw),
-]), start => start)
-
-// A paw on the chin and eyes on the ceiling.
-const thinking = job('thinking', '°_°')
-const musings = ['hmm...', 'what if...', 'or maybe...', 'no, wait.', 'aha?', 'carry the one']
-const ponder = (words: string) => [
-  thinking(130, ' ', blink), thinking(450, '·', lookUp, leftPaw), thinking(450, '· ·', lookUp, leftPaw),
-  thinking(450, '· · ·', lookUp, leftPaw), thinking(1100, words, head, leftPaw),
-]
-const thought = film([''], () => musings.flatMap(ponder), start => start)[0]!
-const think = musings.map((_, i) => thought + i * ponder('').length)
-
-// Hard hat on. Something is running, and nobody knows for how long.
-const running = job('running', 'o_o')
-const track = (at: number) => '░'.repeat(at) + '███' + '░'.repeat(9 - at)
-const site = (delay: number, at: number, face: string, keys = {}): Shot =>
-  ({ ...running(delay, track(at), ' ▗▟███▙▖', face, keys), tint: [YELLOW] })
-const run = film([''], () => [
-  site(130, 0, blink), site(200, 0, ' ▐>███<▌', { key: 1, secondKey: 5 }),
-  ...Array.from({ length: 8 }, (_, i) => site(150, i + 1, i < 3 ? lookLeft : i < 5 ? head : lookRight)),
-  site(130, 9, blink), site(200, 9, head),
-  ...Array.from({ length: 8 }, (_, i) => site(150, 8 - i, i < 3 ? lookRight : i < 5 ? head : lookLeft)),
-], start => start)
 
 const caught = film(['busy(busy)', 'type(type)', 'hard(work)', 'look(busy)'], line => [
   videos(250, '(=O.O=)', 'O!O', handsUp),
@@ -242,14 +239,11 @@ const teamwork = film(['TEAMWORK!', 'GOOD CREW!', 'I HELPED.'], line => [
 ])
 
 export const cues = {
-  settle, arrive, cookie, purr, picket, nope, scream, slack, caught, freeze, phew, crate: delivery, press, pop, stuffed, teamwork,
-  alms, rich, read, think, run, report, sorry,
+  settle, arrive, amnesia, exit, busted, back, cookie, purr, picket, nope, scream, slack, caught, freeze, phew, crate: delivery, press, pop, stuffed, teamwork,
+  alms, rich, report, sorry, phone, hangup,
+  read: kinds.read.flat(), think: kinds.think.flat(), run: kinds.run.flat(), type: kinds.type.flat(),
 }
 export type ActName = keyof typeof cues
-
-export function actShot(phase: number) {
-  return reel[phase] ?? reel[0]!
-}
 
 const uniforms = ['#d98a5b', '#c97a86', '#d9a066', '#b5735f']
 const orders = ['DELEGATING!', 'NICE TYPING!', 'FASTER, TEAM!', 'I SUPERVISE.']

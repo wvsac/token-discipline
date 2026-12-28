@@ -1,7 +1,7 @@
 import { test, expect, mock, type Engine, type EngineCall } from 'claude-code/testing'
 import type { On, SessionInfo } from 'claude-code'
 import { FRAME_MS, FRAME_COUNT, IMPACT } from '../hooks/animation.ts'
-import { ENTRANCE } from './entrance.ts'
+import { ENTRANCE, SUNDAY } from './entrance.ts'
 
 const impactTime = FRAME_MS * IMPACT
 const cycle = FRAME_MS * FRAME_COUNT
@@ -13,7 +13,7 @@ const band = {
 } as const
 
 function host(on: On, info: Partial<SessionInfo> = {}) {
-  const clock = mock.clock(on)
+  const clock = mock.clock(on, { now: SUNDAY })
   const notices: string[] = []
   on('command.register', ($, e) => {
     expect(['whip', 'cookie']).toContain(e.name)
@@ -144,7 +144,7 @@ test('macOS dispatches one bundled clip on the flinch frame, even on repeated pr
   mock.store(on, { preferences: { volume: 42, key: 'p' } })
   const hits: number[] = []
   on('audio.play', ($, e) => {
-    hits.push(clock.now())
+    hits.push(clock.now() - SUNDAY)
     expect(e.clip.asset).toMatch(/^assets\/(boing|holler|hiccup|squeal|yelp)\.wav$/)
     expect(e.gain).toBe(0.42)
     return { value: undefined }
@@ -342,7 +342,7 @@ test('typing pauses for a mascot press, resumes the same line and stops at idle'
   mock.store(on)
   const history = mock.session(on)
   const hits: number[] = []
-  on('audio.play', () => { hits.push(clock.now()); return { value: undefined } })
+  on('audio.play', () => { hits.push(clock.now() - SUNDAY); return { value: undefined } })
   await start($)
   const ui = await $.ui.mount(band)
   await ui.redraw({ ...band.props, isWorking: true })
@@ -438,7 +438,7 @@ test('a permission request takes precedence over a startled look and a pending r
   mock.store(on)
   on('session.state', ($, e) => ({ status: e.status }))
   const hits: number[] = []
-  on('audio.play', () => { hits.push(clock.now()); return { value: undefined } })
+  on('audio.play', () => { hits.push(clock.now() - SUNDAY); return { value: undefined } })
   await start($)
   const ui = await $.ui.mount(band)
   await $.session.state({ status: 'busy' })
@@ -588,7 +588,7 @@ test('resizing during work keeps the same impact, then resumes working', async (
   mock.store(on)
   const history = mock.session(on)
   const hits: number[] = []
-  on('audio.play', () => { hits.push(clock.now()); return { value: undefined } })
+  on('audio.play', () => { hits.push(clock.now() - SUNDAY); return { value: undefined } })
   await start($)
   const working = { ...band.props, isWorking: true }
   const wide = await $.ui.mount({ ...band, props: working })

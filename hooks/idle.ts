@@ -1,5 +1,5 @@
 import {
-  AMBER, BROWN, CARDBOARD, CODE, CREAM, FRAME, PINK, SMOKE, YELLOW, blink, body, bothPaws, cheer, crossEyed, crouch,
+  AMBER, BROWN, CARDBOARD, CODE, CREAM, FRAME, PAPER, PINK, SMOKE, YELLOW, blink, body, bothPaws, cheer, crossEyed, crouch,
   feet, flinch, glare, head, leftPaw, lookLeft, lookRight, lookUp, pose, rightPaw, smile, splay, tuck, type Piece,
   type Shot,
 } from './sprites.ts'
@@ -9,7 +9,6 @@ const moth = (x: number, y: number, flap: number): Piece => [x, y, flap % 2 ? ')
 const flutter = (delay: number, rows: number[], x: (i: number) => number) =>
   rows.map((y, i): Shot => ({ ...pose(delay, '<█<', lookLeft), props: [moth(x(i), y, i)] }))
 const rod = (length: number, hook = 'J', color = CREAM): Piece[] => [[-length, 1, '╭'.padEnd(length, '─'), FRAME], [-length, 2, hook, color]]
-const PAPER = '#d6dbe3'
 const mug = (y: number, steam?: number): Piece[] => [
   [-4, y, 'c', PAPER], [-3, y, '██', PAPER], ...(steam ? [[steam, 0, '~', SMOKE] as Piece] : []),
 ]

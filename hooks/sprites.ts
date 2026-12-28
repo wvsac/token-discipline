@@ -18,6 +18,8 @@ export const SMOKE = '#8b8f94'
 export const YELLOW = '#f2c14e'
 export const BROWN = '#5b3a1e'
 export const CARDBOARD = '#b5895a'
+export const PAPER = '#d6dbe3'
+export const MINT = '#7cc4b0'
 
 // The eyes are holes in the logo, so a glance slides them by half a cell.
 export const lookLeft = ' ▐▜██▛█▌'
@@ -34,6 +36,7 @@ export const crouch = ' ▗▄▄▄▄▄▖'
 export const leftPaw = '▗▟█████▛▘'
 export const rightPaw = '▝▜█████▙▖'
 export const bothPaws = '▗▟█████▙▖'
+export const bowler = ' ▄▟███▙▄'
 export const tuck = '  🬁🬀 🬁🬀'
 export const splay = ' 🬁🬀   🬁🬀'
 export const keyboard = '▐⠿⠿⠿⠿⠿⠿⠿▌'
@@ -58,6 +61,7 @@ export type Shot = {
   caption?: string
   label?: string // what a one-row stage says when the props do the talking
   props?: Piece[]
+  grip?: Piece[] // in the left paw, over the first column of the sprite, x is 0
   work?: WorkFrame // set while the desk is out
 }
 

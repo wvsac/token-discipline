@@ -1,18 +1,18 @@
 import type { EngineInterface, On, SessionState, Timer } from 'claude-code'
 import {
   ACTOR, FRAME_COUNT, FRAME_MS, IMPACT, LANE, SLIDE_END, foldOf, hasDesk, holdFrames,
-  createActPicker, createCelebrationPicker, createIdlePicker, createScreamPicker, createStrikePicker,
+  createActPicker, createCelebrationPicker, createIdlePicker, createScreamPicker, createStrikePicker, createWritingPicker,
   SCREAMS, type Chore, type Clip, type Mood, type Slide, type Strike,
 } from './animation.ts'
 import { actShot, cues, stroke, type ActName } from './acts.ts'
 import { play } from './audio.ts'
 import { rest, type Belly, type Cue, type Look } from './actor.ts'
 import { isBegging, nextIdlePhase } from './idle.ts'
-import { LAST_PAUSE, copyEnd, nextCopyStart, nextWorkPhase, resumeWorkPhase, startWorkPhase } from './work.ts'
+import { LAST_PAUSE, copyEnd, isStoryStart, nextCopyStart, nextWorkPhase, resumeWorkPhase, startWorkPhase } from './work.ts'
 import { change as edited, defaults, preferences, savePreferences } from './settings.ts'
 import { draw } from './view.ts'
 import { GAP, isCompact } from './frame.ts'
-import { blink } from './sprites.ts'
+import { blink, type Shot } from './sprites.ts'
 
 // Shorter insertions without a key are bursts of typing, not deliveries.
 const CRATE = 8
@@ -25,7 +25,7 @@ const RARE = 15
 
 let prefs = defaults
 let ready = false
-let isNew = true
+let entrance: 'arrive' | 'amnesia' | undefined = 'arrive'
 let visible = false
 let floating = false
 let session: SessionState = { status: 'idle' }
@@ -33,6 +33,7 @@ let working = false
 let result: { mood: 'done' | 'error', start: number } | undefined
 let nextCelebration = createCelebrationPicker()
 let nextSkit = createIdlePicker()
+let nextWriting = createWritingPicker()
 // The kind of work on show, the one the spinner names by now, and a request
 // that nobody has read yet.
 let chore: Chore = 'busy'
@@ -45,6 +46,7 @@ let copyStart = -1
 let copy: { phase: number, target: number, pending: boolean, pause: number } | undefined
 let typed = 0
 let isHot = false
+let cooling: Timer | undefined
 let wiped = 0
 // A short scene over whatever else is going on.
 let act: { name: ActName, phase: number } | undefined
@@ -86,7 +88,7 @@ function mood(): Mood {
   if (session.status !== 'busy' && !working) return 'idle'
   return helpers.size ? 'crew' : chore
 }
-const isChore = (state: Mood): state is Chore => ['busy', 'read', 'think', 'run'].includes(state)
+const isChore = (state: Mood): state is Chore => ['busy', 'type', 'read', 'think', 'run', 'phone'].includes(state)
 
 function pose(): Cue {
   if (held) return { mood: 'held', phase: 0 }
@@ -161,11 +163,11 @@ function schedule($: EngineInterface) {
       if (slide.frame > SLIDE_END) {
         slide = undefined
         // Pulling up the desk took the place of the first pause at it.
-        if (hasDesk(pose())) advance()
+        if (hasDesk(pose())) advance($)
       }
     } else {
-      advance()
-      if (isQuick && floating) advance()
+      advance($)
+      if (isQuick && floating) advance($)
     }
     $.ui.invalidate('ui.render')
     schedule($)
@@ -173,7 +175,7 @@ function schedule($: EngineInterface) {
 }
 
 // Move whichever scene is on stage to its next pose.
-function advance() {
+function advance($: EngineInterface) {
   if (act) {
     const { name } = act, { next } = actShot(act.phase)
     shift(() => { act = next !== undefined ? { name, phase: next } : name === 'scream' ? protest() : undefined })
@@ -187,22 +189,37 @@ function advance() {
     else shift(() => { copy = undefined })
   } else {
     const state = mood(), shot = rest(pose())
-    // A new kind of work waits for a blink or an empty line. The blink that
-    // opens a scene doesn't count, so each one stays for a full round.
-    const isSeam = state === 'busy' && !shot.work!.code || !isOpening && shot.sprite.includes(blink)
-    isOpening = false
-    if (isChore(state) && isSeam && chore !== (isUnread ? 'read' : calling)) return shift(takeUp)
+    if (isChore(state)) return work(state, shot)
     switch (state) {
-      case 'busy': lastWorkPhase = phase = nextWorkPhase(phase); break
-      case 'idle': phase = phase === 1 ? nextSkit(isBroke) : nextIdlePhase(phase); break
+      case 'idle':
+        if (phase === 1) void slipOut($).catch(() => {}) // no store, no escape
+        phase = phase === 1 ? nextSkit(isBroke) : nextIdlePhase(phase)
+        break
       case 'slack':
-      case 'press':
-      case 'read':
-      case 'think':
-      case 'run': phase = actShot(phase).next ?? phase; break
+      case 'press': phase = actShot(phase).next ?? phase; break
       default: phase++
     }
   }
+}
+
+function work(state: Chore, shot: Shot) {
+  const next = state === 'busy' ? nextWorkPhase(phase) : actShot(phase).next
+  const isOver = next === undefined || state === 'busy' && isStoryStart(next)
+  // A new kind of work waits for the end of a scene, a blink or an empty line.
+  // The blink that opens a scene doesn't count, so each one stays for a while.
+  const isSeam = isOver || (state === 'busy' ? !shot.work!.code : !isOpening && shot.sprite.includes(blink))
+  isOpening = false
+  const wanted = isUnread ? 'read' : calling
+  const suits = chore === wanted || wanted === 'busy' && chore === 'type'
+  if (!isSeam || suits && !isOver) phase = next!
+  else shift(() => {
+    if (state === 'phone') act = { name: 'hangup', phase: nextAct.hangup() }
+    takeUp()
+    if (chore === 'busy') chore = nextWriting()
+    // The same again, but in another scene.
+    if (chore === state) phase = state === 'busy' ? next! : nextAct[state]()
+  })
+  if (mood() === 'busy') lastWorkPhase = phase
 }
 
 function recover() {
@@ -219,16 +236,18 @@ function protest() {
   return { name: 'picket' as const, phase: nextAct.picket() }
 }
 
-// Coming on stage and coming to rest give way to anything.
-const isPlaying = () => act !== undefined && !['settle', 'arrive'].includes(act.name)
+// Coming on stage, to its senses and to rest give way to anything.
+const isPlaying = () => act !== undefined && !['settle', 'arrive', 'amnesia'].includes(act.name)
 
 // Every change of scene passes through here. The desk slides in when the
 // new scene needs it and out when it doesn't, from wherever it stands.
 function shift(edit: () => void) {
   const from = pose(), before = mood(), ending = result, last = act?.name
+  const isAtDesk = slide ? foldOf(slide) < 4 : hasDesk(from)
   edit()
-  if (mood() !== before || result !== ending) enterMood(before)
+  if (mood() !== before || result !== ending) enterMood(before, isAtDesk)
   if (!isPlaying() && mood() !== 'idle') act = undefined // no time for that now
+  if (act?.name === 'exit' && (isChore(mood()) || mood() === 'crew')) act = excuse()
   let to = pose()
   const isOver = to.mood === 'idle' && from.mood !== 'idle'
   if (isOver) phase = 0
@@ -252,6 +271,34 @@ function change($: EngineInterface, edit: () => void) {
   $.ui.invalidate('ui.render')
 }
 
+// On weekdays between five and six the mascot tries to slip out of the office,
+// once a day and from one window only.
+let lastEscape = ''
+async function slipOut($: EngineInterface) {
+  const now = new Date(await $.clock.now()), today = now.toDateString()
+  if (today === lastEscape || now.getHours() !== 17 || now.getDay() % 6 === 0) return
+  const isFree = () => !act && !copy && !strike && mood() === 'idle'
+  const held = await $.store.get('left', { isVersioned: true })
+  if (held.value !== today) {
+    if (!isFree()) return // the next blink will do
+    const { isSet } = await $.store.set('left', today, { ifVersion: held.version })
+    if (isSet && isFree()) perform($, 'exit', cues.exit[Number(now.getDay() === 5)])
+  }
+  lastEscape = today
+}
+
+// Caught on the stairs, or called back from home.
+function excuse(): { name: ActName, phase: number } {
+  const name = actShot(act!.phase).delay ? 'busted' : 'back'
+  return { name, phase: nextAct[name]() }
+}
+function catchOut($: EngineInterface) {
+  if (act?.name !== 'exit') return false
+  const { name, phase } = excuse()
+  perform($, name, phase)
+  return true
+}
+
 // Put an act on over whatever else is going on.
 function perform($: EngineInterface, name: ActName, at = nextAct[name]()) {
   if (!ready || !visible || !prefs.enabled || strike || held || act?.name === 'scream') return
@@ -261,19 +308,19 @@ function perform($: EngineInterface, name: ActName, at = nextAct[name]()) {
   })
 }
 
-// Seven letters within a second and a half set the keys on fire. That is
-// brisk typing, some 55 words a minute. A short stop between two words
-// doesn't put it out.
+// Thirty letters within seven seconds set the keys on fire. That is brisk
+// typing, some 50 words a minute, kept up for a whole sentence. A short stop
+// between two words doesn't put it out, a second and a half without a key does.
 function warm($: EngineInterface, letters: number) {
   typed += letters
-  isHot ||= typed >= 7
-  $.clock.after(1500, () => {
-    typed -= letters
-    if (typed < 2) isHot = false
-  })
+  isHot ||= typed >= 30
+  $.clock.after(7000, () => { typed -= letters })
+  cooling?.cancel()
+  cooling = $.clock.after(1500, () => { isHot = false })
 }
 
 function imitate($: EngineInterface, erase: boolean, letters: number) {
+  if (catchOut($)) return
   if (!ready || !visible || !prefs.enabled || strike || held || isPlaying() || session.status === 'waiting') return
   if (result) shift(forgetResult)
   if (!copy) {
@@ -315,6 +362,7 @@ function stopSlacking() {
 }
 
 function deliver($: EngineInterface) {
+  if (catchOut($)) return
   if (!isPlaying() && session.status !== 'waiting') perform($, 'crate')
 }
 
@@ -339,7 +387,7 @@ function takeUp() {
   isUnread = false
 }
 
-function enterMood(before: Mood = 'idle') {
+function enterMood(before: Mood = 'idle', isAtDesk = false) {
   copy = undefined
   isOpening = true
   const isAtWork = isChore(before)
@@ -348,13 +396,15 @@ function enterMood(before: Mood = 'idle') {
   phase = state === 'busy' ? isAtWork && lastWorkPhase !== undefined ? resumeWorkPhase(lastWorkPhase) : startWorkPhase(lastWorkPhase)
     : state === 'done' ? result!.start
     : state in nextAct ? nextAct[state as ActName]() : 0
+  // Read right there if the desk is out already, and from paper otherwise.
+  if (state === 'read' && hasDesk({ mood: state, phase }) !== isAtDesk) phase = nextAct.read()
   if (state === 'busy') lastWorkPhase = phase
 }
 
 function whip($: EngineInterface) {
   if (!prefs.enabled) return $.ui.toast('The mascot is off duty. Try /whip on.')
   if (!visible) return $.ui.toast('Show the mascot to use the whip.')
-  if (strike || held || act?.name === 'scream') return // no queue, no overlap
+  if (strike || held || act?.name === 'scream' || catchOut($)) return // no queue, no overlap
   if (act?.name === 'picket') return perform($, 'picket', nextAct.nope())
   stopTick()
   const hit: Strike = strike = { ...nextStrike(), from: pose() }
@@ -374,7 +424,7 @@ function whip($: EngineInterface) {
 function treat($: EngineInterface) {
   if (!prefs.enabled) return $.ui.toast('The mascot is off duty. Try /whip on.')
   if (!visible) return $.ui.toast('Show the mascot to hand out a cookie.')
-  if (act?.name === 'cookie') return // one at a time
+  if (act?.name === 'cookie' || catchOut($)) return // one at a time
   grudge = 0
   const on = pose()
   perform($, 'cookie', on.mood === 'idle' && isBegging(on.phase) ? nextAct.alms() : undefined)
@@ -400,7 +450,7 @@ function settleUp($: EngineInterface, isShort: boolean) {
 }
 
 function pet($: EngineInterface, toRight: boolean) {
-  if (act?.name === 'cookie') return
+  if (act?.name === 'cookie' || catchOut($)) return
   grudge = 0
   perform($, 'purr', stroke(act?.name === 'purr' ? act.phase : undefined, toRight))
 }
@@ -408,7 +458,7 @@ function pet($: EngineInterface, toRight: boolean) {
 // Carrying takes the layer over the whole window, which not every host has.
 function carry($: EngineInterface, to: { x: number, y: number }) {
   if (!held) {
-    if (!hasSky || !visible || strike) return
+    if (!hasSky || !visible || strike || catchOut($)) return
     change($, () => {
       held = true
       act = undefined
@@ -463,9 +513,10 @@ function show(isWorking: boolean) {
   working = isWorking
   enterMood()
   visible = true
-  // Claude Code has just started. Make an entrance, unless there is work already.
-  if (isNew && mood() === 'idle') act = { name: 'arrive', phase: nextAct.arrive() }
-  isNew = false
+  // Claude Code has just started, or forgotten everything. Unless there is work
+  // already, that calls for a scene.
+  if (entrance && mood() === 'idle') act = { name: entrance, phase: nextAct[entrance]() }
+  entrance = undefined
 }
 
 function forgetResult() {
@@ -647,7 +698,23 @@ export function register(on: On) {
   // tool. It doesn't say which tool or on what, and nothing else is asked.
   on('ui.render', { component: 'Spinner' }, ($, e, next) => {
     const { mode } = e.props
-    calling = mode === 'requesting' ? 'read' : mode === 'thinking' ? 'think' : mode === 'tool-use' ? 'run' : 'busy'
+    calling = mode === 'requesting' ? 'read' : mode === 'thinking' ? 'think' : mode !== 'tool-use' ? 'busy' : calling === 'phone' ? 'phone' : 'run'
+    return next(e)
+  })
+
+  // The line that says "Calling figma…". Ask only whether an MCP call is under
+  // way. Which one, what for and what came of it is nobody's business here, so
+  // the event stays unread.
+  const onCall = { component: 'ToolGroup', surface: 'terminal', props: { calls: { tool: /^mcp__/, isRunning: true } } } as const
+  on('ui.render', onCall, ($, e, next) => {
+    calling = 'phone'
+    // No need to wait for a blink. The desk on its way out covers the change.
+    if (isChore(mood()) && chore !== 'phone' && !copy) {
+      change($, () => {
+        isUnread = false
+        takeUp()
+      })
+    }
     return next(e)
   })
 
@@ -768,10 +835,12 @@ export function register(on: On) {
 
   on('session.end', ($, e, next) => {
     pause()
+    if (e.reason === 'clear') entrance = 'amnesia'
     nextStrike = createStrikePicker()
     nextScream = createScreamPicker(Math.random, screams)
     nextCelebration = createCelebrationPicker()
     nextSkit = createIdlePicker()
+    nextWriting = createWritingPicker()
     nextAct = createActPicker()
     lastWorkPhase = undefined
     copyStart = -1

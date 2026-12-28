@@ -1,7 +1,7 @@
 import { expect, mock, test, type Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import { FRAME_COUNT, FRAME_MS, IMPACT } from '../hooks/animation.ts'
-import { ENTRANCE } from './entrance.ts'
+import { ENTRANCE, SUNDAY } from './entrance.ts'
 
 const terminal = {
   plugin: 'token-discipline', surface: 'terminal',
@@ -11,13 +11,13 @@ const props = { maxColumns: 31, floatRows: 22, floatColumns: 95, isWorking: fals
 const impact = FRAME_MS * IMPACT
 
 async function setup($: Engine, on: On) {
-  const clock = mock.clock(on)
+  const clock = mock.clock(on, { now: SUNDAY })
   mock.store(on)
   const hits: number[] = []
   on('command.register', ($, e) => ({ value: { command: e.name } }))
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.info', () => ({ value: { platform: 'macos', transcriptPath: '' } }))
-  const now = () => clock.now() - ENTRANCE
+  const now = () => clock.now() - SUNDAY - ENTRANCE
   on('audio.play', () => { hits.push(now()); return { value: undefined } })
   await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
   const ui = await $.ui.mount({ ...terminal, component: 'BesidePrompt', requestId: 'side', props })

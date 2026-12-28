@@ -1,5 +1,6 @@
 import { actor, celebrationStarts, dress, rest, stuff, watch, type Belly, type Cue, type Look } from './actor.ts'
 import { BEAT, BREATH, actShot, cues, type ActName } from './acts.ts'
+import { kinds } from './chores.ts'
 import { landing, pleas, skits } from './idle.ts'
 import { body, head, keyboard } from './sprites.ts'
 import { CASTS, IMPACT, LANE, WHIP_END, whipRows, type Cast, type Height } from './whip.ts'
@@ -29,7 +30,7 @@ export const QUIPS = [
 ] as const
 
 // What Claude does at the desk, as far as the line with the spinner tells.
-export type Chore = 'busy' | 'read' | 'think' | 'run'
+export type Chore = 'busy' | 'type' | 'read' | 'think' | 'run' | 'phone'
 export type Mood = Chore | 'idle' | 'copy' | 'permission' | 'waiting' | 'done' | 'error'
   | 'act' | 'slack' | 'press' | 'crew' | 'held'
 export type Strike = {
@@ -62,16 +63,21 @@ function shuffled<T>(choices: readonly T[], random: () => number) {
   }
 }
 
-export function createCelebrationPicker(random = Math.random) {
-  const gestures = celebrationStarts.map(starts => shuffled(starts, random))
-  const nextGesture = shuffled(gestures, random)
-  return () => nextGesture()()
+// Scenes of one kind take turns with the others, and so do the takes of each.
+function deal(scenes: readonly (readonly number[])[], random: () => number) {
+  const next = shuffled(scenes.map(takes => shuffled(takes, random)), random)
+  return () => next()()
 }
 
+export const createCelebrationPicker = (random = Math.random) => deal(celebrationStarts, random)
+
 export function createActPicker(random = Math.random) {
-  const entries = Object.entries(cues).map(([name, starts]) => [name, shuffled(starts, random)] as const)
+  const entries = Object.entries(cues).map(([name, starts]) => [name, deal(kinds[name as keyof typeof kinds] ?? [starts], random)] as const)
   return Object.fromEntries(entries) as Record<ActName, () => number>
 }
+
+// Two spells of writing out of three are spent at the desk.
+export const createWritingPicker = (random = Math.random) => shuffled(['busy', 'type', 'busy'] as const, random)
 
 // Begging, while money is short, gets the turn of one skit.
 export function createIdlePicker(random = Math.random) {
@@ -167,6 +173,7 @@ export function scene(mood: Mood, phase: number, swing?: Strike, columns = LANE,
     label: calm && shot.label || '',
     props: calm && shot.props || [],
     tint: calm && shot.tint || [],
+    grip: calm && shot.grip || [],
     compact: quip ? '>O<' : shot.compact,
   }
 }

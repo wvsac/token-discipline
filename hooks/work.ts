@@ -103,6 +103,8 @@ function buildFrames() {
 
 const { frames, starts } = buildFrames()
 
+export const isStoryStart = (phase: number) => starts.includes(phase % frames.length)
+
 // A new busy spell can begin after any keystroke. Exclude its whole story.
 export function startWorkPhase(previous: number | undefined, random = Math.random): number {
   const phase = previous === undefined ? -1 : previous % frames.length

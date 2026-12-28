@@ -37,20 +37,33 @@ Restart Claude Code to load the update.
 | Check settings | `/whip status` |
 | List commands | `/whip help` |
 
+## At work
+
+![The mascot reads a long printout, draws a plan, searches a haystack with a lens, digs through files, stamps crates, types on an old typewriter and loses its memory.](assets/work.gif)
+
+It works along with Claude, and every kind of work has several scenes that take turns.
+
+- Your request is read on the screen or from a long printout, with glasses on.
+- Thinking takes a paw on the chin or a blackboard with a plan.
+- Writing happens at the desk and now and then on an old typewriter.
+- While a tool runs, it puts on a hard hat, searches a haystack with a lens, digs through files or stamps crates.
+- Calls to MCP servers go through an old telephone.
+
 ## Reactions
 
-![The mascot reads, thinks and works in a hard hat, purrs, eats a cookie, goes on strike, watches cat videos and begs for tokens.](assets/play.gif)
+![The mascot reads, thinks, phones a server and works in a hard hat, purrs, eats a cookie, goes on strike, watches cat videos and begs for tokens.](assets/play.gif)
 
 - When Claude Code starts, it climbs out from behind the prompt, looks around and waves.
-- It works along with Claude: glasses on for your request, a paw on the chin for thinking, a hard hat while a tool runs and typing for the rest.
 - When Claude finishes or needs an answer while you are in another window, it calls “yoo-hoo” once and reports when you are back.
 - About one crack in fifteen ends in a long scream. A crack over a cookie or in the middle of petting always does. To use screams of your own, run `node scripts/own-screams.mjs clip.mp4` (needs ffmpeg). They stay in `assets/local`, which git ignores.
 - Six cracks in a row start a strike. A cookie, some petting or a quiet moment ends it.
 - Leave the window for a few seconds and the cat videos come on. Come back and it was working all along.
 - Every subagent sends a helper on stage, up to four of them.
 - Once a usage limit is 85% spent, it sometimes puts on an old hat and begs for tokens. When the limit resets, it celebrates.
+- On weekdays between five and six it tries to slip out of the office, once a day. A key or a click catches it on the stairs or calls it back from home.
+- `/clear` wipes its memory. It takes a moment to remember you.
 - The belly grows with the context. Compaction squeezes it flat.
-- Brisk typing sets the keyboard on fire, a held Backspace brings out the eraser and a paste arrives in a crate.
+- A few seconds of brisk typing set the keyboard on fire, a held Backspace brings out the eraser and a paste arrives in a crate.
 - Press Esc to see it freeze.
 - Left alone, it finds something to do. It fishes for bugs, explains them to a rubber duck, builds towers, sings and naps. Every skit gets its turn before any comes round again.
 
@@ -58,4 +71,9 @@ Petting, dragging and right-clicking work in fullscreen only, and everything mov
 
 ## Privacy
 
-The mascot reacts to events and to the rhythm of your typing. What Claude is doing it knows only from the spinner line, which tells thinking, writing and running a tool apart. It gets no tool names, commands or file names. It never reads your prompts or Claude’s answers, and it sends nothing anywhere.
+The mascot reacts to events and to the rhythm of your typing. It never reads your prompts or Claude’s answers, and it sends nothing anywhere. On this computer it keeps your `/whip` settings and the day of its last escape.
+
+What Claude is doing it knows from two lines on the screen:
+
+- The spinner line tells thinking, writing and running a tool apart. It doesn’t say which tool, so a detective with a lens doesn’t mean that Claude is searching for something.
+- The line “Calling …” tells that an MCP call is under way. Claude Code hands over the calls behind that line as well, and the mod leaves them unread: no server names, requests or replies.

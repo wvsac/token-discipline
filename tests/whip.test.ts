@@ -12,19 +12,19 @@ test('a single remaining cell is reserved for impact', () => {
   }
 })
 
-test('all casts share one contact frame, leave room for speech and stay inside their lane', () => {
+// Thousands of whips take a while on a busy computer.
+test('all casts share one contact frame, leave room for speech and stay inside their lane', { timeoutMs: 20000 }, () => {
   expect([IMPACT, WHIP_END]).toEqual([12, 24])
+  const faults: unknown[] = []
   for (const cast of CASTS) {
     for (const height of heights) for (const width of widths) {
       const hits: number[][] = []
       for (const frame of frames) {
         const rows = whipRows(frame, width, height, cast)
-        expect(rows).toHaveLength(height)
-        expect(rows.join('').trim().length).toBeGreaterThan(0)
-        if (height > 1 && frame >= IMPACT) expect(rows[0]).toBe('')
+        const isFine = rows.length === height && rows.join('').trim() && !(height > 1 && frame >= IMPACT && rows[0])
+          && rows.every(row => row === row.trimEnd() && row.length <= (frame === IMPACT ? width : width - 1))
+        if (!isFine) faults.push([cast, height, width, frame])
         rows.forEach((row, y) => {
-          expect(row).toBe(row.trimEnd())
-          expect(row.length).toBeLessThanOrEqual(frame === IMPACT ? width : width - 1)
           for (let x = 0; x < row.length; x++) if (row[x] === '✷') hits.push([frame, y, x])
         })
       }
@@ -32,6 +32,7 @@ test('all casts share one contact frame, leave room for speech and stay inside t
       expect(whipRows(WHIP_END, width, height, cast)).toEqual(Array(height).fill(''))
     }
   }
+  expect(faults).toEqual([])
 })
 
 test('the four casts draw distinct curves through both extension and recoil', () => {

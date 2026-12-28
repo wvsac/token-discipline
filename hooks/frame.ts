@@ -53,11 +53,12 @@ export function artwork(kit: Kit, view: Frame) {
   const small = isCompact(columns, rows)
   const size = small ? (columns < 6 ? 3 : 5) : ACTOR
   const width = Math.min(LANE, columns - size - GAP)
-  const { actor, rope, caption, bubble, label, compact, work, fold, monitor, props, tint } =
+  const { actor, rope, caption, bubble, label, compact, work, fold, monitor, props, tint, grip } =
     scene(mood, phase, strike, width, small ? 1 : 3, view)
   const ink = strike && Math.floor(strike.frame) === IMPACT ? '#ffebad' : AMBER
   const sprite = small ? [paint(size === 3 ? compact : '█' + compact + '█')]
     : actor.map((row, i) => tint[i] ? text(row, tint[i]) : paint(row))
+  if (!small) for (const [, y, value, color] of grip) sprite[y] = Box({ children: [text(value, color), paint(actor[y]!.slice(1))] })
   if (work && !small && fold <= 1) {
     const [deck, tone] = work.isHot ? ['#7a3b2e', '#ffb56b'] : [DECK, KEYS]
     const keys = actor[2]!.slice(1, -1)

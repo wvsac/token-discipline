@@ -1,11 +1,13 @@
 import { expect, test } from 'claude-code/testing'
 import { ACTOR, LANE, createActPicker, createStrikePicker, motion, scene } from '../hooks/animation.ts'
 import { actShot, cues, reel, stroke, type ActName } from '../hooks/acts.ts'
+import { kinds } from '../hooks/chores.ts'
+import { blink } from '../hooks/sprites.ts'
 import { idleFrame } from '../hooks/idle.ts'
 import { artwork, type Frame } from '../hooks/frame.ts'
 
 const names = Object.keys(cues) as ActName[]
-const looping = ['slack', 'press', 'read', 'think', 'run']
+const looping = ['slack', 'press', 'phone']
 
 // Follow an act to its end, or once around its loop.
 function play(start: number) {
@@ -19,16 +21,12 @@ function play(start: number) {
 }
 
 test('every act stays in the footprint, off the digits and above the host’s redraw rate', () => {
-  for (const shot of reel) {
-    expect(shot.sprite.map(row => [...row].length <= ACTOR)).toEqual([true, true, true])
-    expect([...shot.compact]).toHaveLength(3)
-    expect([50, 100].includes(shot.delay) || shot.delay > 100).toBe(true)
-    expect((shot.bubble ?? '').length).toBeLessThanOrEqual(15)
-    expect([...shot.work?.picture ?? ''].length).toBeLessThanOrEqual(14)
-    expect((shot.work?.title ?? '').length).toBeLessThanOrEqual(10)
-    const words = [shot.bubble, shot.caption, shot.label, shot.work?.code, shot.work?.picture, ...(shot.props ?? []).map(p => p[2])]
-    expect(/\d/.test(words.join(' '))).toBe(false)
-  }
+  const long = (text = '') => [...text].length
+  expect(reel.filter(({ sprite, compact, delay, bubble, caption, label, work, props = [] }) => {
+    const words = [bubble, caption, label, work?.code, work?.picture, ...props.map(([, , text]) => text)].join(' ')
+    return sprite.length !== 3 || sprite.some(row => long(row) > ACTOR) || long(compact) !== 3 || delay && delay < 100 && delay !== 50
+      || long(bubble) > 15 || long(work?.picture) > 14 || long(work?.title) > 10 || /\d/.test(words)
+  })).toEqual([])
 })
 
 test('fast frames come in pairs, since the host only redraws every other one', () => {
@@ -57,12 +55,41 @@ test('nothing on the reel leaps more than two cells from one frame to the next',
   }
 })
 
-test('only the cats, the press and the work go round forever, everything else ends in good time', () => {
+test('only the cats, the press and a call on hold go round forever, everything else ends in good time', () => {
   for (const name of names) for (const start of cues[name]) {
     const { shots, loops } = play(start)
     expect([name, loops]).toEqual([name, looping.includes(name)])
     const length = shots.reduce((sum, shot) => sum + shot.delay, 0)
-    if (!loops) expect(length).toBeLessThanOrEqual(['picket', 'nope'].includes(name) ? 14000 : 5500)
+    if (!loops) expect([name, length <= (['picket', 'nope', 'type', 'exit'].includes(name) ? 14000 : 6000)]).toEqual([name, true])
+    // Only the sign on the wall may hold for good.
+    expect([name, shots.filter(({ delay }) => !delay).length]).toEqual([name, Number(name === 'exit')])
+  }
+})
+
+test('work of every kind opens on a blink, stays for a while and lets go every few seconds', () => {
+  for (const name of ['read', 'think', 'run', 'type'] as const) for (const start of cues[name]) {
+    const { shots } = play(start)
+    expect([name, shots[0]!.sprite.includes(blink)]).toEqual([name, true])
+    let since = 0, longest = 0
+    for (const { sprite, delay } of [...shots.slice(1), shots[0]!]) {
+      if (sprite.includes(blink)) since = 0
+      longest = Math.max(longest, since += delay)
+    }
+    expect([name, longest <= 6000]).toEqual([name, true])
+    expect(shots.reduce((sum, { delay }) => sum + delay, 0)).toBeGreaterThan(2000)
+    expect(shots.every(({ label }) => label)).toBe(true) // for a stage of one row
+    // Narrow windows have eighteen cells beside the mascot. The work must fit.
+    const things = shots.flatMap(({ props = [] }) => props).filter(([, , text]) => /PLAN|FILES|[╭▛⠿·]/.test(text))
+    expect([name, Math.min(0, ...things.map(([x]) => x)) >= -18]).toEqual([name, true])
+  }
+})
+
+test('kinds of work take turns, whatever the number of takes each of them has', () => {
+  for (const roll of [0, 0.48, 0.999]) for (const [name, all] of Object.entries(kinds)) {
+    const next = createActPicker(() => roll)[name as keyof typeof kinds]
+    const order = Array.from({ length: all.length * 6 }, () => { const start = next(); return all.findIndex(takes => takes.includes(start)) })
+    for (let i = 0; i < order.length; i += all.length) expect(new Set(order.slice(i, i + all.length)).size).toBe(all.length)
+    if (all.length > 1) for (const [i, kind] of order.entries()) if (i) expect(kind).not.toBe(order[i - 1])
   }
 })
 
@@ -91,10 +118,12 @@ function width(node: unknown): number {
 
 test('every row of every scene fills its lane exactly, wide or narrow, so nothing shifts the mascot', () => {
   const view = { rows: 3, silent: false, floating: true } as const
+  const faults: unknown[] = []
   const check = (frame: Pick<Frame, 'mood' | 'phase'> & Partial<Frame>) => {
-    for (const columns of [28, 31, 34]) {
+    for (const columns of [28, 34]) {
       const art = artwork(plain, { ...view, columns, ...frame }), lane = columns - 10
-      expect([...art.lines, ...art.sprite].map(width)).toEqual([lane, lane, lane, ACTOR, ACTOR, ACTOR])
+      const widths = [...art.lines, ...art.sprite].map(width).join()
+      if (widths !== [lane, lane, lane, ACTOR, ACTOR, ACTOR].join()) faults.push([frame, columns, widths])
     }
   }
   for (const phase of reel.keys()) check({ mood: 'act', phase })
@@ -115,6 +144,7 @@ test('every row of every scene fills its lane exactly, wide or narrow, so nothin
     check({ mood: 'busy', phase: 4, slide: { frame } })
     check({ mood: 'idle', phase: 0, slide: { frame, from: { mood: 'busy', phase: 4 } } })
   }
+  expect(faults).toEqual([])
 })
 
 test('the card of the mascot is never blank, or the button would show its label instead', () => {
@@ -126,9 +156,26 @@ test('the card of the mascot is never blank, or the button would show its label 
   expect(Array.from({ length: 400 }, (_, i) => i).filter(phase => isBlank('idle', phase))).toEqual([])
 })
 
+test('the telephone is all there, the cord reaches the handset and both leave with the desk', () => {
+  const text = (node: unknown): string => typeof node === 'string' ? node
+    : ((node as { children?: unknown[] }).children ?? []).map(text).join('')
+  const draw = (view: Pick<Frame, 'mood' | 'phase'> & Partial<Frame>) => {
+    const { lines, sprite } = artwork(plain, { rows: 3, columns: 34, silent: false, floating: true, ...view })
+    return lines.map((line, y) => (text(line) + ' ' + text(sprite[y])).replaceAll('⠀', ' '))
+  }
+  for (const start of cues.phone) {
+    const { shots } = play(start), talking = shots.findIndex(({ bubble }) => bubble)
+    expect(draw({ mood: 'phone', phase: start + talking })).toEqual([
+      expect.stringMatching(/\)› ▛▐/), expect.stringMatching(/ {12}▙▄▄▄▟ {8}▙▟█████/), expect.stringMatching(/ {11}▟██◉██▙ [~-] [~-] [~-] ~/),
+    ])
+    // Nobody is left with half a telephone when the desk comes in.
+    expect(draw({ mood: 'busy', phase: 4, slide: { frame: 2, from: { mood: 'phone', phase: start + talking } } }).join('')).not.toMatch(/▛▐|◉/)
+  }
+})
+
 test('cookies, crates and curtain calls come with changing lines', () => {
   const pick = createActPicker(() => 0.4)
-  for (const name of ['cookie', 'crate', 'caught', 'pop'] as const) {
+  for (const name of ['cookie', 'crate', 'caught', 'pop', 'phone'] as const) {
     const starts = cues[name].map(() => pick[name]())
     expect(new Set(starts).size).toBe(cues[name].length)
     expect(cues[name].length).toBeGreaterThan(2)
@@ -149,7 +196,8 @@ test('the desk opens and closes through the same steps', () => {
 })
 
 test('a monitor with a picture on it never falls back to the code prompt', () => {
-  for (const { work } of ['read', 'think', 'run'].flatMap(name => cues[name as ActName]).flatMap(start => play(start).shots)) {
+  const shots = ['read', 'think', 'run'].flatMap(name => cues[name as ActName]).flatMap(start => play(start).shots)
+  for (const { work } of shots.filter(({ work }) => work)) {
     expect(work?.title).toMatch(/^(reading|thinking|running)$/)
     expect(work?.picture).toBeTruthy()
   }

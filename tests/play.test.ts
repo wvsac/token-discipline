@@ -1,15 +1,15 @@
 import { expect, mock, test, type Engine, type EngineCall } from 'claude-code/testing'
 import type { On, SessionMessage } from 'claude-code'
 import { FRAME_COUNT, FRAME_MS } from '../hooks/animation.ts'
-import { ENTRANCE } from './entrance.ts'
+import { ENTRANCE, SUNDAY } from './entrance.ts'
 
 const cycle = FRAME_COUNT * FRAME_MS
 const message: SessionMessage = { role: 'user', text: 'hi', toolUses: [] }
 const props = { maxColumns: 31, floatRows: 22, floatColumns: 95, isWorking: false, view: {} }
 
-async function setup($: Engine, on: On, { opening = ENTRANCE, isWorking = false } = {}) {
-  const clock = mock.clock(on)
-  mock.store(on)
+async function setup($: Engine, on: On, { opening = ENTRANCE, isWorking = false, now = SUNDAY, saved = {} } = {}) {
+  const clock = mock.clock(on, { now })
+  mock.store(on, saved)
   const hits: number[] = [], clips: string[] = []
   on('command.register', ($, e) => ({ value: { command: e.name } }))
   on('session.start', ($, e) => ({ cwd: e.cwd }))
@@ -45,6 +45,8 @@ async function setup($: Engine, on: On, { opening = ENTRANCE, isWorking = false 
     const drawing = (await ui.findAll({ in: 'pet', type: 'Text' })).map(found => found.text).join(' ')
     return /▐▛███▜▌/.test(drawing) && /▝▜█████▛▘/.test(drawing) && !/[a-z(╭⠿]/i.test(drawing)
   }
+  // Everything the drawing says, one piece to a line.
+  const all = async () => (await ui.findAll({ in: 'pet', type: 'Text' })).map(({ text }) => text).join('\n')
   // How long until the drawing shows this? Fails after the given limit.
   async function until(sight: RegExp | typeof rests, limit: number) {
     for (let t = 0; t <= limit; t += FRAME_MS) {
@@ -71,7 +73,7 @@ async function setup($: Engine, on: On, { opening = ENTRANCE, isWorking = false 
   const finish = (reason: 'answer' | 'error' | 'aborted', agentId?: string) => $.turn.complete({
     turnId: agentId ?? 'main', reason, agentId, answer: '', durationMs: 42, isAborted: reason === 'aborted',
   })
-  return { clock, ui, hits, clips, rests, see, wait, until, down, up, click, move, drag, size, command, type, change, finish }
+  return { clock, ui, hits, clips, rests, see, all, wait, until, down, up, click, move, drag, size, command, type, change, finish }
 }
 
 test('a session opens with the mascot climbing out from behind the prompt, and only once', async ($, on) => {
@@ -453,6 +455,12 @@ test('a scream at the desk keeps the desk away until it is over', async ($, on) 
   await until(/working/, 4000)
 })
 
+// What each kind of work looks like, in all its scenes.
+const sights = {
+  read: /reading|·━/, think: /thinking|THE PLAN/, write: /working|▐████████▌/,
+  run: /running|▄▟███▙▄|FILES|━━ ━━ ━━/,
+}
+
 // The line with the spinner says in one word what the turn is doing.
 async function openSpinner($: Engine) {
   const line = { word: 'Baking', message: null, suffix: '…', mode: 'requesting' }
@@ -466,39 +474,130 @@ test('the desk shows whether Claude reads, thinks, writes or runs something', as
   const say = await openSpinner($)
   await say('requesting')
   await ui.redraw({ ...props, isWorking: true })
-  await until(/reading/, 1500)
-  for (const [mode, title] of [['thinking', /thinking/], ['responding', /working/], ['tool-input', /working/],
-    ['tool-use', /running/], ['requesting', /reading/]] as const) {
+  await until(sights.read, 1500)
+  for (const [mode, kind] of [['thinking', 'think'], ['responding', 'write'], ['tool-input', 'write'],
+    ['tool-use', 'run'], ['requesting', 'read']] as const) {
     await say(mode)
-    await until(title, 4000)
+    await until(sights[kind], 7000)
   }
-  expect(await see(/⠿⠿/)).toBeDefined()
   await ui.redraw(props)
   await until(rests, 3000)
 })
 
-test('one kind of work gives way to another on a blink, and a passing one is never shown', async ($, on) => {
+// The line that says "Calling figma…" stands for a group of tool calls.
+async function openCalls($: Engine) {
+  const view = (calls: [tool: string, isRunning: boolean][]) => ({ isActive: true, isExpanded: false, calls: calls.map(([tool, isRunning], i) =>
+    ({ tool_use_id: 'call' + i, tool, isRunning, isErrored: false, isInterrupted: false, input: { q: 'a secret' }, output: 'a reply' })) })
+  const line = await $.ui.mount({ plugin: 'token-discipline', surface: 'terminal', component: 'ToolGroup',
+    requestId: 'calls', viewport: { isFullscreen: true, columns: 95, rows: 28 }, props: view([]) } as never)
+  return (...calls: [tool: string, isRunning: boolean][]) => line.redraw(view(calls) as never)
+}
+const dial = /^[◉◐◓◑◒]$/
+
+test('a call to an MCP server brings out the old telephone at once, any other tool the hard hat', async ($, on) => {
   const { ui, see, wait, until } = await setup($, on)
+  const say = await openSpinner($), show = await openCalls($)
+  await say('responding')
+  await ui.redraw({ ...props, isWorking: true })
+  await until(/working/, 4000)
+  // Whichever news comes first.
+  for (const ring of [
+    async () => { await show(['mcp__figma__get', true]); await say('tool-use') },
+    async () => { await say('tool-use'); await show(['Bash', false], ['mcp__figma__get', true]) },
+  ]) {
+    await ring()
+    await until(dial, 1000)
+    await until(/trrr/, 1000)
+    await until(/\(.+\)›/, 3000) // Hello?
+    expect(await see(/⠿|working|running/)).toBeUndefined()
+    expect(JSON.stringify(await ui.drawn({ in: 'pet' }))).not.toMatch(/figma|secret|reply/)
+    // The call is over. Finish the sentence, hang up and return to the desk.
+    await show(['mcp__figma__get', false])
+    await say('responding')
+    await wait(500)
+    expect(await see(dial)).toBeDefined()
+    await until(/click/, 4000)
+    await until(sights.write, 1500)
+    expect(await see(dial)).toBeUndefined()
+    await wait(2000)
+    expect(await see(sights.write)).toBeDefined()
+  }
+  await say('tool-use')
+  await show(['Bash', true])
+  for (let t = 0; t < 6000; t += 200) { await wait(200); expect(await see(dial)).toBeUndefined() }
+  await until(sights.run, 3000)
+})
+
+test('a long call goes on hold, and nobody dials twice', async ($, on) => {
+  const { ui, see, wait, until, finish } = await setup($, on)
+  const show = await openCalls($), say = await openSpinner($) // drawn in this order, too
+  await say('responding')
+  await ui.redraw({ ...props, isWorking: true })
+  await say('tool-use')
+  await show(['mcp__figma__get', true])
+  await until(/trrr/, 5000)
+  await until(/HOLD/, 9000)
+  for (let t = 0; t < 12000; t += 100) {
+    expect(await see(/trrr|click/)).toBeUndefined()
+    expect(await see(dial)).toBeDefined()
+    await wait(100)
+  }
+  await show(['mcp__figma__get', false])
+  await say('responding')
+  await finish('answer')
+  expect(await see(dial)).toBeUndefined()
+  await ui.redraw(props)
+  await wait(5000)
+  await ui.redraw({ ...props, isWorking: true }) // the next turn starts at the desk
+  await until(/working/, 500)
+  expect(await see(/click/)).toBeUndefined()
+})
+
+test('a phone call never takes the keyboard from somebody who is typing', async ($, on) => {
+  const { ui, see, wait, until, type } = await setup($, on)
+  const say = await openSpinner($), show = await openCalls($)
+  await say('responding')
+  await ui.redraw({ ...props, isWorking: true })
+  await until(/working/, 4000)
+  const letter = async () => { await type('x', { key: { key: 'x' } }); await wait(300) }
+  for (let i = 0; i < 3; i++) await letter()
+  await say('tool-use')
+  for (let i = 0; i < 6; i++) {
+    await show(['mcp__figma__get', true])
+    await wait(100)
+    expect(await see(/copycat/)).toBeDefined() // the title goes first when the desk folds
+    await letter()
+  }
+  await until(/working|copycat/, 100)
+  for (let t = 0; t < 5000 && !await see(dial); t += 100) { await show(['mcp__figma__get', true]); await wait(100) }
+  expect(await see(dial)).toBeDefined()
+})
+
+test('one kind of work gives way to another on a blink, and a passing one is never shown', async ($, on) => {
+  const { clock, ui, see, wait, until } = await setup($, on)
   const say = await openSpinner($)
   await say('thinking')
   await ui.redraw({ ...props, isWorking: true })
-  await until(/thinking/, 1500)
+  await until(sights.think, 1500)
   await wait(600)
   await say('tool-use') // a tool that takes no time at all
   await wait(50)
   await say('thinking')
-  for (let t = 0; t < 5000; t += 100) {
-    expect(await see(/running/)).toBeUndefined()
+  for (let t = 0; t < 7000; t += 100) {
+    expect(await see(sights.run)).toBeUndefined()
     await wait(100)
   }
-  const closed = /▐█████▌/
   await say('tool-use')
-  let before = false
-  for (let t = 0; t < 4000 && !await see(/running/); t += 50) {
-    before = await see(closed) !== undefined
-    await wait(50)
+  let blinks = 0
+  for (let t = 0; t < 7000 && !await see(sights.run); t += 50) {
+    await clock.advance(50)
+    for (let i = 0; i < 3; i++) { // it may be as short as a frame while the desk moves
+      if (await see(/▐█████▌/)) blinks++
+      await ui.advance(16)
+    }
   }
-  expect(before || await see(closed) !== undefined).toBe(true)
+  expect(await see(sights.run)).toBeDefined()
+  expect(blinks).toBeGreaterThan(0)
 })
 
 test('a new turn opens with a page of reading, whichever news comes first', async ($, on) => {
@@ -509,12 +608,27 @@ test('a new turn opens with a page of reading, whichever news comes first', asyn
   const work = () => ui.redraw({ ...props, isWorking: true })
   for (const steps of [[begin, work], [work, begin]]) {
     for (const step of steps) await step()
-    await until(/reading/, 800)
+    await until(sights.read, 1000)
     await wait(1500)
-    expect(await see(/reading/)).toBeDefined()
-    await until(/working/, 1500)
-    await wait(6000)
-    expect(await see(/working/)).toBeDefined() // one page is enough
+    expect(await see(sights.read)).toBeDefined()
+    await until(sights.write, 4500)
+    for (let t = 0; t < 6000; t += 100) { await wait(100); expect(await see(sights.read)).toBeUndefined() } // one page is enough
+    await ui.redraw(props)
+    await until(rests, 3000)
+  }
+})
+
+test('a request that comes with the desk out is read right there, any other from paper', async ($, on) => {
+  const { ui, all, wait, until, rests } = await setup($, on)
+  for (let i = 0; i < 4; i++) {
+    if (i % 2) await ui.redraw({ ...props, isWorking: true })
+    else {
+      await $.turn.start({ turnId: 'main', text: '' })
+      await ui.redraw({ ...props, isWorking: true })
+    }
+    if (i % 2) await $.turn.start({ turnId: 'main', text: '' })
+    await wait(700)
+    expect(await all()).toMatch(/·━/)
     await ui.redraw(props)
     await until(rests, 3000)
   }
@@ -531,24 +645,148 @@ test('after Enter the request replaces the copycat, with no empty prompt in betw
     expect(await see(/working/)).toBeUndefined()
     await wait(50)
   }
-  expect(await see(/reading/)).toBeDefined()
+  expect(await see(sights.read)).toBeDefined()
 })
 
 test('no kind of work comes and goes in a blink', async ($, on) => {
   const { ui, see, wait, until } = await setup($, on)
   const say = await openSpinner($)
   await ui.redraw({ ...props, isWorking: true })
-  await until(/reading/, 1500)
-  for (const [mode, title] of [['thinking', /thinking/], ['tool-use', /running/]] as const) {
+  await until(sights.read, 1500)
+  for (let i = 0; i < 8; i++) {
+    const [mode, kind] = ([['thinking', 'think'], ['tool-use', 'run']] as const)[i % 2]!
     await say(mode)
-    await until(title, 4000)
+    await until(sights[kind], 9000)
     await say('responding')
     for (let t = 0; t < 1200; t += 100) {
-      expect(await see(title)).toBeDefined()
+      expect(await see(sights[kind])).toBeDefined()
       await wait(100)
     }
-    await until(/working/, 2500)
+    await until(sights.write, 7000)
   }
+})
+
+for (const [mode, scenes] of [
+  ['tool-use', [/running/, /▄▟███▙▄/, /FILES/, /━━ ━━ ━━/]], ['thinking', [/thinking/, /THE PLAN/]],
+] as const) test('a long spell of ' + mode + ' goes through all its scenes and never shows one twice in a row', async ($, on) => {
+  const { clock, ui, all } = await setup($, on)
+  const say = await openSpinner($)
+  await say(mode)
+  await ui.redraw({ ...props, isWorking: true })
+  const order: number[] = [], spells: number[] = []
+  for (let t = 0; t < 60000; t += 400) {
+    await clock.advance(400)
+    const drawing = await all(), now = scenes.findIndex(scene => scene.test(drawing))
+    if (now < 0) continue
+    if (now !== order.at(-1)) { order.push(now); spells.push(t) }
+  }
+  expect(new Set(order.slice(0, scenes.length)).size).toBe(scenes.length)
+  // One that came twice in a row would stay for longer than any of them does.
+  for (const [i, start] of spells.entries()) if (i) expect(start - spells[i - 1]!).toBeLessThan(8500)
+})
+
+test('writing goes on at the desk, and now and then on an old typewriter', async ($, on) => {
+  const { clock, ui, all } = await setup($, on)
+  const say = await openSpinner($)
+  await say('responding')
+  await ui.redraw({ ...props, isWorking: true })
+  let desk = 0, typewriter = 0, dings = 0
+  for (let t = 0; t < 150000; t += 450) {
+    await clock.advance(450)
+    const drawing = await all()
+    if (/▐████████▌/.test(drawing)) typewriter++
+    else if (/working/.test(drawing)) desk++
+    if (/DING/.test(drawing)) dings++
+  }
+  expect(dings).toBeGreaterThan(2)
+  expect(typewriter).toBeGreaterThan(20)
+  expect(desk).toBeGreaterThan(typewriter)
+})
+
+const tuesday = (hours: number, minutes = 0) => new Date(2026, 11, 29, hours, minutes).getTime()
+
+test('on a weekday after five the mascot slips out with a farewell and leaves a sign, once a day', async ($, on) => {
+  const { clock, all, until, type, rests, command } = await setup($, on, { now: tuesday(16, 56) })
+  const watch = async (seconds: number, isOver: (drawing: string) => boolean = () => false) => {
+    let seen = ''
+    for (let t = 0; t < seconds; t += 0.5) {
+      await clock.advance(500)
+      const drawing = await all()
+      seen += drawing + '\n'
+      if (isOver(drawing)) break
+    }
+    return seen
+  }
+  expect(await watch(3 * 60)).not.toMatch(/FIVE|GONE/) // not a minute early
+  const exit = await watch(2 * 60, drawing => drawing.includes('GONE HOME'))
+  const order = ['FIVE O’CLOCK!', '(CARPE DIEM,', 'PEOPLE)›', 'GONE HOME'].map(words => exit.indexOf(words))
+  expect(order.every((at, i) => at > (order[i - 1] ?? 0))).toBe(true)
+  await clock.advance(10 * 60000)
+  expect(await all()).toMatch(/GONE HOME/)
+  expect(await all()).not.toMatch(/███/) // nobody there
+  await type('x', { key: { key: 'x' } })
+  await until(/NEVER LEFT/, 1000)
+  await until(rests, 4000)
+  await type('x', { key: { key: 'x' } }) // and back to normal
+  await until(/copycat/, 500)
+  expect(await watch(10 * 60)).not.toMatch(/FIVE|GONE/)
+  await command('whip', 'off') // nobody needs to see a whole day of skits
+  await clock.set(tuesday(24 + 17, 1))
+  await command('whip', 'on')
+  expect(await watch(60, drawing => drawing.includes('CARPE'))).toMatch(/CARPE/)
+})
+
+test('on a Friday the sign knows about the weekend', async ($, on) => {
+  const { clock, all } = await setup($, on, { now: new Date(2026, 11, 18, 17, 5).getTime() })
+  for (let t = 0; t < 60 && !(await all()).includes('GONE HOME'); t++) await clock.advance(500)
+  await clock.advance(1000)
+  expect(await all()).toMatch(/BACK MONDAY/)
+})
+
+for (const how of ['a key', 'a click', 'a cookie', 'work']) test('caught by ' + how + ' on the way out, it was only stretching', async ($, on) => {
+  const { clock, see, all, until, wait, type, click, down, hits, rests } = await setup($, on, { now: tuesday(17, 5) })
+  for (let t = 0; t < 30 && !await see(/FIVE O/); t++) await clock.advance(500)
+  await wait(3000)
+  if (how === 'a key') await type('x', { key: { key: 'x' } })
+  else if (how === 'a click') await click()
+  else if (how === 'a cookie') await down('right')
+  else await $.session.state({ status: 'busy' })
+  await until(/STRETCHING/, 700)
+  await until(how === 'work' ? sights.write : rests, 4000)
+  await wait(2000)
+  expect(hits).toEqual([])
+  expect(await all()).not.toMatch(/GONE|[∴∵]/)
+})
+
+for (const [when, now, saved, isWorking] of [
+  ['on a Saturday', new Date(2026, 11, 26, 17, 5).getTime(), {}, false], ['at four', tuesday(16, 5), {}, false], ['at six', tuesday(18, 1), {}, false],
+  ['twice, not even from another window', tuesday(17, 5), { left: 'Tue Dec 29 2026' }, false], ['in the middle of work', tuesday(17, 5), {}, true],
+] as const) test('nobody slips out ' + when, async ($, on) => {
+  const { clock, see } = await setup($, on, { now, saved, isWorking })
+  for (let t = 0; t < 90; t++) {
+    await clock.advance(1000)
+    expect(await see(/FIVE O|GONE/)).toBeUndefined()
+  }
+})
+
+test('/clear wipes the memory, and the boss has to be introduced again', async ($, on) => {
+  const { ui, see, wait, until, type, rests } = await setup($, on)
+  const end = (reason: 'clear' | 'other') => $.session.end({ reason, sessionId: 'one', resume: undefined } as never)
+  await end('clear')
+  await ui.redraw(props)
+  await until(/\(.+\?\)›/, 4000) // Have we met?
+  await until(/BOSS/, 3000)
+  await until(rests, 3000)
+  await wait(10000)
+  await end('clear')
+  await ui.redraw(props)
+  await wait(500)
+  await type('x', { key: { key: 'x' } }) // no time for that
+  await until(/copycat/, 500)
+  await until(rests, 5000)
+  await end('other')
+  await ui.redraw(props)
+  for (let t = 0; t < 3000; t += 100) { await wait(100); expect(await see(/\?\)›|BOSS/)).toBeUndefined() }
 })
 
 test('a turn that comes with no word about its doings is spent typing, as ever', async ($, on) => {
@@ -684,14 +922,21 @@ test('a large paste lands as a crate and its text never reaches the drawing', as
   await until(rests, 4000)
 })
 
-test('sixty words a minute set the keys on fire, forty never do', async ($, on) => {
+test('brisk typing sets the keys on fire once it has gone on for a while, forty words a minute never do', async ($, on) => {
   const { see, wait, until, type, rests } = await setup($, on)
   const letters = async (count: number, pace: number) => {
     for (let i = 0; i < count; i++) { await type('x', { key: { key: 'x' } }); await wait(pace) }
   }
-  await letters(30, 300) // 40 words a minute, at five letters to a word
+  await letters(50, 300) // 40 words a minute, at five letters to a word
   expect(await see(/on fire/)).toBeUndefined()
-  await until(rests, 3000)
+  await until(rests, 4000)
+  await wait(7000)
+  await letters(20, 100) // a quick word or two is no rush yet
+  expect(await see(/on fire/)).toBeUndefined()
+  await until(rests, 4000)
+  await wait(7000)
+  await letters(20, 200) // nor are four seconds of 60 words a minute
+  expect(await see(/on fire/)).toBeUndefined()
   await letters(12, 200)
   expect(await see(/on fire/)).toBeDefined()
   // A breath between two words doesn't put the fire out, a real pause does.
@@ -705,7 +950,7 @@ test('sixty words a minute set the keys on fire, forty never do', async ($, on) 
 
 test('letters that arrive in one lump count one by one', async ($, on) => {
   const { see, wait, type } = await setup($, on)
-  for (let i = 0; i < 4; i++) { await type('word'); await wait(500) }
+  for (let i = 0; i < 8; i++) { await type('word'); await wait(500) }
   expect(await see(/on fire/)).toBeDefined()
 })
 
