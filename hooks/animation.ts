@@ -1,6 +1,6 @@
 import { actor, celebrationStarts, dress, rest, stuff, watch, type Belly, type Cue, type Look } from './actor.ts'
 import { BEAT, BREATH, actShot, cues, type ActName } from './acts.ts'
-import { kinds } from './chores.ts'
+import { address, kinds } from './chores.ts'
 import { landing, pleas, skits } from './idle.ts'
 import { body, head, keyboard } from './sprites.ts'
 import { CASTS, IMPACT, LANE, WHIP_END, whipRows, type Cast, type Height } from './whip.ts'
@@ -142,7 +142,7 @@ export function later<T extends Moment>(now: T, ticks: number): T {
 }
 
 export function scene(mood: Mood, phase: number, swing?: Strike, columns = LANE,
-  height: Height = 3, { slide, belly = 0, look, pause, helpers, zeal }: Extra = {}) {
+  height: Height = 3, { slide, belly = 0, look, pause, helpers, zeal, callee }: Extra = {}) {
   // Only the whip and the monitor move with every part of a frame. The poses
   // wait for the next whole one.
   const at = swing?.frame ?? slide?.frame ?? 0
@@ -163,7 +163,7 @@ export function scene(mood: Mood, phase: number, swing?: Strike, columns = LANE,
   const available = height === 1 && columns < 13 ? columns : columns - monitor
   const rope = whipRows(!strike || (work && fold === 0) ? -1 : at, available, height, strike?.cast)
   const quip = hit && !(shot.work && strike.frame >= WHIP_END) ? strike.quip : ''
-  const line = quip || (calm && shot.bubble)
+  const line = quip || (calm && shot.bubble && address(shot.bubble, callee, columns - 3))
   return {
     actor: stuff(dress(shot, strike, age, fold), belly),
     work, fold, monitor,

@@ -14,7 +14,7 @@ export type Belly = 0 | 1 | 2
 
 // Who is on stage and how far into the scene. Plain data, since the float
 // draws the same scene on its own side.
-export type Cue = { mood: Mood, phase: number, pause?: number, helpers?: number, zeal?: Zeal }
+export type Cue = { mood: Mood, phase: number, pause?: number, helpers?: number, zeal?: Zeal, callee?: string }
 
 const startled = ' ▐O█o█O▌'
 const lowering = [keyboard, keyboard, '▗⣶⣶⣶⣶⣶⣶⣶▖', '▗⣤⣤⣤⣤⣤⣤⣤▖', ' ⣀⣀⣀⣀⣀⣀⣀ ', feet]
@@ -205,14 +205,16 @@ export function actor(mood: Mood, phase: number, strike?: Strike, age = -1) {
   return dress(rest({ mood, phase }), strike, age, strike ? 6 : 0)
 }
 
-// A big context goes to the hips, then spreads under the arms and sags over
-// the feet. Only the standard torso stretches. A pancake stays a pancake.
+// Cookies push the paws down half a cell, then the belly spreads under the arms
+// and sags over the feet. The widest part is always the lowest, or it would pass
+// for muscles. Only the standard torso stretches. A pancake stays a pancake.
 const sag: Record<string, string> = { ' ': '🬂', '🬀': '🬆', '🬁': '🬊' }
+const droop = (hand: string) => { const quarters = blocks.indexOf(hand); return blocks[quarters < 4 ? quarters << 2 : 12]! }
 const spread = (hand: string) => blocks[blocks.indexOf(hand) | 12]!
 export function stuff(rows: string[], belly: Belly) {
-  const [face, arms, legs] = rows as Sprite
-  if (!belly || !/^.[▜▟]█{5}[▛▙].$/u.test(arms)) return rows
-  if (belly < 2) return [face, arms[0] + '███████' + arms[8], legs]
-  const hips = [...legs].map((cell, i) => i && i < ACTOR - 1 ? sag[cell] ?? cell : cell).join('')
-  return [face, spread(arms[0]!) + '███████' + spread(arms[8]!), hips]
+  const waist = rows.findIndex(row => /^.[▜▟]█{5}[▛▙].$/u.test(row))
+  if (!belly || waist < 0) return rows
+  const stretch = belly > 1 ? spread : droop
+  return rows.map((row, y) => y === waist ? stretch(row[0]!) + '███████' + stretch(row[8]!)
+    : belly > 1 && y === waist + 1 ? [...row].map((cell, x) => x && x < ACTOR - 1 ? sag[cell] ?? cell : cell).join('') : row)
 }

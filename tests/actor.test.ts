@@ -145,11 +145,15 @@ test('watching moves the eyes by half a cell and nothing else, and only eyes at 
   expect(watch(proud, -1)).toEqual(proud)
 })
 
-test('a full belly grows in two steps, and only on the standard torso', () => {
+test('a full belly grows in two steps, widest at the bottom, and only on the standard torso', () => {
   const rows = [' ▐▛███▜▌ ', '▝▜█████▛▘', '  🬀🬀 🬁🬁  ']
   expect(stuff(rows, 0)).toEqual(rows)
-  expect(stuff(rows, 1)).toEqual([rows[0], '▝███████▘', rows[2]])
+  expect(stuff(rows, 1)).toEqual([rows[0], '▗███████▖', rows[2]]) // wide shoulders would look like muscles
+  expect(stuff([rows[0]!, '▗▟█████▛▘', rows[2]!], 1)[1]).toBe('▄███████▖') // a paw at work still shows
   expect(stuff(rows, 2)).toEqual([rows[0], '▟███████▙', ' 🬂🬆🬆🬂🬊🬊🬂 '])
+  // Halfway behind the prompt or on its way down it is just as fat.
+  expect(stuff(['', rows[0]!, rows[1]!], 2)).toEqual(['', rows[0], '▟███████▙'])
+  expect(stuff([rows[1]!, rows[2]!, ''], 2)).toEqual(['▟███████▙', ' 🬂🬆🬆🬂🬊🬊🬂 ', ''])
   const pancake = ['         ', '█–██~██–█', rows[2]!]
   expect(stuff(pancake, 2)).toEqual(pancake)
 })

@@ -7,10 +7,10 @@ export const reel: (Shot & { next?: number })[] = []
 
 // Add one take for each line. A take ends with its last shot, unless it goes
 // on to another place on the reel.
-export function film(lines: readonly string[], shoot: (line: string) => Shot[], onward?: (start: number) => number) {
-  return lines.map(line => {
+export function film(lines: readonly string[], shoot: (line: string, take: number) => Shot[], onward?: (start: number) => number) {
+  return lines.map((line, i) => {
     const start = reel.length
-    const take = shoot(line)
+    const take = shoot(line, i)
     take.forEach((shot, i) => reel.push({ ...shot, next: i < take.length - 1 ? start + i + 1 : onward?.(start) }))
     return start
   })

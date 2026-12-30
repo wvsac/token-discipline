@@ -45,7 +45,7 @@ test('fast frames come in pairs, since the host only redraws every other one', (
 
 test('nothing on the reel leaps more than two cells from one frame to the next', () => {
   // Follow whatever keeps its look, a cookie, a crate or a sign, along its row.
-  for (const name of ['cookie', 'crate'] as const) for (const start of cues[name]) {
+  for (const name of ['cookie', 'crate', 'burst'] as const) for (const start of cues[name]) {
     const { shots } = play(start)
     const spot = ({ props = [] }: typeof shots[number]) => props.find(([, , , , background]) => background)
     for (const [i, shot] of shots.entries()) {
@@ -60,7 +60,7 @@ test('only the cats, the press and a call on hold go round forever, everything e
     const { shots, loops } = play(start)
     expect([name, loops]).toEqual([name, looping.includes(name)])
     const length = shots.reduce((sum, shot) => sum + shot.delay, 0)
-    if (!loops) expect([name, length <= (['picket', 'nope', 'type', 'exit'].includes(name) ? 14000 : 6000)]).toEqual([name, true])
+    if (!loops) expect([name, length <= (['picket', 'nope', 'type', 'exit', 'burst'].includes(name) ? 14000 : 6000)]).toEqual([name, true])
     // Only the sign on the wall may hold for good.
     expect([name, shots.filter(({ delay }) => !delay).length]).toEqual([name, Number(name === 'exit')])
   }
@@ -147,6 +147,24 @@ test('every row of every scene fills its lane exactly, wide or narrow, so nothin
   expect(faults).toEqual([])
 })
 
+test('in front of a message whatever is drawn has the color of its band, and the rest lets the words through', () => {
+  type Node = string | { color?: string, backgroundColor?: string, children?: Node[] }
+  const cells = (node: Node): [string, string?][] => typeof node === 'string' ? []
+    : node.children?.every(child => typeof child === 'string') ? [[node.children.join(''), node.backgroundColor]] : (node.children ?? []).flatMap(cells)
+  const view = { columns: 34, silent: false, floating: true, bands: [false, true, false] }
+  for (const scene of [{ mood: 'busy', phase: 4 }, { mood: 'idle', phase: 0 }, { mood: 'phone', phase: cues.phone[0]! + 17 }, { mood: 'read', phase: cues.read[3]! + 6 },
+    { mood: 'busy', phase: 4, strike: { ...createStrikePicker()(), frame: 8 } }] as const) {
+    const { lines, sprite } = artwork(plain, { rows: 3, ...view, ...scene })
+    for (const y of [0, 1, 2]) for (const [text, ground] of [lines[y], sprite[y]].flatMap(row => cells(row as Node))) {
+      if (y !== 1) expect([text, ground]).not.toEqual([text, 'userMessageBackground'])
+      else if (ground) expect([scene.mood, text]).toEqual([scene.mood, text.replaceAll(' ', '')])
+      else expect([scene.mood, text.trim()]).toEqual([scene.mood, '']) // blank cells show what is under them
+    }
+  }
+  const { lines, sprite } = artwork(plain, { ...view, rows: 1, bands: [true], mood: 'busy', phase: 4 })
+  expect([lines[0], sprite[0]].flatMap(row => cells(row as Node)).filter(([text, ground]) => text.trim() && !ground)).toEqual([])
+})
+
 test('the card of the mascot is never blank, or the button would show its label instead', () => {
   const words = (node: unknown): string => typeof node === 'string' ? node
     : ((node as { children?: unknown[] }).children ?? []).map(words).join('')
@@ -154,6 +172,13 @@ test('the card of the mascot is never blank, or the button would show its label 
     !/\S/.test(artwork(plain, { rows: 3, columns: 34, silent: false, mood, phase }).sprite.map(words).join(''))
   expect([...reel.keys()].filter(phase => isBlank('act', phase))).toEqual([])
   expect(Array.from({ length: 400 }, (_, i) => i).filter(phase => isBlank('idle', phase))).toEqual([])
+})
+
+test('the edges of a face are never painted like its eyes', () => {
+  type Node = string | { color?: string, children?: Node[] }
+  const dark = (node: Node): string => typeof node === 'string' ? '' : node.color === '#1a1a1a' ? (node.children ?? []).join('') : (node.children ?? []).map(dark).join('')
+  const faults = [...reel.keys()].filter(phase => artwork(plain, { rows: 3, columns: 34, silent: false, mood: 'act', phase }).sprite.some(row => /[▟▙▛▜▖▗▘▝▌▐]/.test(dark(row as Node))))
+  expect(faults.map(phase => reel[phase]!.sprite)).toEqual([])
 })
 
 test('the telephone is all there, the cord reaches the handset and both leave with the desk', () => {
@@ -173,6 +198,32 @@ test('the telephone is all there, the cord reaches the handset and both leave wi
   }
 })
 
+test('a call on hold can end every three seconds, so that the next server doesn’t wait for long', () => {
+  for (const start of cues.phone) {
+    const { shots } = play(start), first = shots.findIndex(({ sprite }) => sprite.includes(blink))
+    let since = 0
+    for (const { sprite, delay } of [...shots.slice(first), shots[first]!]) {
+      if (sprite.includes(blink)) since = 0
+      expect(since += delay).toBeLessThanOrEqual(3000)
+    }
+  }
+})
+
+test('any name finds room in the bubble, whole if it can, and a call without one goes to the server', () => {
+  for (const phase of cues.phone.flatMap(start => play(start).shots.flatMap(({ bubble }, i) => bubble?.includes('@') ? [start + i] : []))) {
+    const say = (callee: string | undefined, lane: number) => scene('phone', phase, undefined, lane, 3, { callee }).bubble
+    for (const lane of [18, 24]) for (const name of ['FIGMA', 'ATLASSIAN', 'CLAUDE IN CHROME', 'A NAME WITHOUT ANY END TO IT']) {
+      const bubble = say(name, lane)
+      expect(bubble.length).toBeLessThanOrEqual(lane)
+      expect(bubble).toContain(name.length < lane - 3 ? name : name.slice(0, lane - 5) + '…?')
+    }
+    expect(say('FIGMA', 24).length).toBeGreaterThan('(FIGMA?)›'.length)
+    for (const nobody of [undefined, '']) expect(say(nobody, 24)).toContain('SERVER')
+  }
+  expect(cues.phone.every(start => play(start).shots.some(({ bubble }) => bubble?.includes('@')))).toBe(true)
+  expect(reel.filter(({ bubble = '' }) => bubble.includes('@')).length).toBe(5 * cues.phone.length)
+})
+
 test('cookies, crates and curtain calls come with changing lines', () => {
   const pick = createActPicker(() => 0.4)
   for (const name of ['cookie', 'crate', 'caught', 'pop', 'phone'] as const) {
@@ -181,6 +232,19 @@ test('cookies, crates and curtain calls come with changing lines', () => {
     expect(cues[name].length).toBeGreaterThan(2)
     expect(pick[name]()).not.toBe(starts.at(-1))
   }
+})
+
+test('a burst leaves nobody behind, and every way back starts from an empty stage', () => {
+  const height = ({ sprite }: { sprite: string[] }) => sprite.filter(row => row.trim()).length
+  for (const start of cues.burst) expect(height(play(start).shots.at(-1)!)).toBe(0)
+  const paths = cues.reborn.map(start => play(start).shots)
+  expect(paths).toHaveLength(3)
+  for (const shots of paths) {
+    expect(height(shots[0]!)).toBeLessThanOrEqual(1)
+    for (const [i, shot] of shots.entries()) if (i) expect(Math.abs(height(shot) - height(shots[i - 1]!))).toBeLessThanOrEqual(1)
+    expect([height(shots.at(-1)!), Boolean(shots.at(-1)!.bubble)]).toEqual([3, true])
+  }
+  expect(new Set(paths.map(shots => shots.slice(0, 3).map(({ sprite }) => sprite.join()).join())).size).toBe(3)
 })
 
 test('the desk opens and closes through the same steps', () => {

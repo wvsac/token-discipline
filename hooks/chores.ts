@@ -182,12 +182,19 @@ const greeting = [
 ]
 const chat = (beats: number, bubble: string) => Array.from({ length: beats }, (_, beat) =>
   talk(280, beat, beat % 2 ? '°-°' : '°o°', beat % 2 ? ' ▐°█-█°▌' : ' ▐°█o█°▌', { bubble }))
-export const phone = film(['HELLO, SERVER?', 'IT’S CLAUDE!', 'OPERATOR?', 'COLLECT CALL!', 'TOOLS, PLEASE!'], line => [
+// The scenes are the same for everybody. The name comes in when they are drawn,
+// and a long one leaves no room for manners.
+export function address(line: string, callee: string | undefined, room: number) {
+  const name = callee || 'SERVER', said = line.replace('@', name)
+  return said.length <= room || !line.includes('@') ? said : name.length < room ? name + '?' : name.slice(0, room - 2) + '…?'
+}
+export const phone = film(['HELLO, @?', '@, IT’S ME!', 'IS THIS @?', '@, PLEASE!', 'GET ME @!'], line => [
   ...greeting, ...chat(5, line), talk(600, 0, '°-°', ' ▐°█-█°▌', { caption: 'mhm.' }),
   // On hold, with music, for as long as it takes.
   talk(130, 1, '▇█▇', blink),
   ...Array.from({ length: 6 }, (_, beat) => talk(400, beat, '-^-', ' ▐-█^█-▌', {
     props: ([[-2, 1, '♪', CREAM], [-4, 0, '♫', AMBER], [-7, 0, '♪', SMOKE]] as Piece[]).filter((_, age) => (beat + age) % 2 === 0) })),
+  talk(130, 1, '▇█▇', blink),
   ...chat(5, 'YES, I’LL HOLD.'), talk(600, 0, '°█°', lookUp),
 ], start => start + greeting.length + 6)
 export const hangup = film([''], () => [beside(350, 0, { caption: 'click.' }), beside(100, 1), beside(100, 2)])

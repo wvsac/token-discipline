@@ -4,6 +4,7 @@ import { AMBER, BODY, CODE, CREAM, EYES, FRAME, PINK, SMOKE, type Piece } from '
 
 const DECK = '#3e495b'
 const KEYS = '#bfcede'
+const BAND = 'userMessageBackground' // a color of the theme
 export const GAP = 1
 
 export type Frame = Extra & {
@@ -14,6 +15,7 @@ export type Frame = Extra & {
   strike?: Strike
   silent: boolean
   floating?: boolean
+  bands?: boolean[] // the rows that have a message of yours behind them
 }
 type Kit = Pick<Elements['terminal'], 'Box' | 'Text'>
 
@@ -21,9 +23,12 @@ export function isCompact(columns: number, rows: number) {
   return rows < 3 || columns < GAP + 18 + ACTOR
 }
 
-export function painter({ Box, Text }: Kit, floating = false) {
-  const text = (value: string, color?: string, backgroundColor?: string) => Text({
-    wrap: 'truncate-end', ...(color ? { color } : { dimColor: true }), ...(backgroundColor ? { backgroundColor } : {}), children: [value],
+export function painter({ Box, Text }: Kit, floating = false, ground?: string) {
+  // A glyph brings its own cell along. In front of a band the cell takes the
+  // color of the band, and a gap between two words must not show what it says.
+  const text = (value: string, color?: string, backgroundColor = ground) => Text({
+    wrap: 'truncate-end', ...(color ? { color } : { dimColor: true }), ...(backgroundColor ? { backgroundColor } : {}),
+    children: [ground ? value.replaceAll(' ', '⠀') : value],
   })
   const paint = (row: string) => {
     // Leave the logo's quarter-block cutouts transparent. Only fill the
@@ -31,7 +36,7 @@ export function painter({ Box, Text }: Kit, floating = false) {
     if (/^█[█▄▇]+█$/.test(row)) {
       return Text({ color: BODY, backgroundColor: EYES, children: [row] })
     }
-    const face = /^([ ▐▖▗]*)([^ ▐▌]+)([ ▌▗▖]*)$/.exec(row)
+    const face = /^([ ▐▖▗▟]*)([^ ▐▌▟▙]+)([ ▌▗▖▙]*)$/.exec(row)
     if (face && face[2]!.includes('█') && /[^▀-▟]/u.test(face[2]!)) {
       return Box({ children: [
         text(face[1]!, BODY),
@@ -48,7 +53,8 @@ export function painter({ Box, Text }: Kit, floating = false) {
 export function artwork(kit: Kit, view: Frame) {
   const { Box, Text } = kit
   const { columns, rows, mood, phase, strike, silent } = view
-  const { text, paint } = painter(kit, view.floating)
+  const brushes = [0, 1, 2].map(y => painter(kit, view.floating, view.bands?.[y] ? BAND : undefined))
+  const clear = painter(kit).text
 
   const small = isCompact(columns, rows)
   const size = small ? (columns < 6 ? 3 : 5) : ACTOR
@@ -56,9 +62,21 @@ export function artwork(kit: Kit, view: Frame) {
   const { actor, rope, caption, bubble, label, compact, work, fold, monitor, props, tint, grip } =
     scene(mood, phase, strike, width, small ? 1 : 3, view)
   const ink = strike && Math.floor(strike.frame) === IMPACT ? '#ffebad' : AMBER
-  const sprite = small ? [paint(size === 3 ? compact : '█' + compact + '█')]
-    : actor.map((row, i) => tint[i] ? text(row, tint[i]) : paint(row))
-  if (!small) for (const [, y, value, color] of grip) sprite[y] = Box({ children: [text(value, color), paint(actor[y]!.slice(1))] })
+  const sprite = small ? [brushes[0]!.paint(size === 3 ? compact : '█' + compact + '█')]
+    : actor.map((row, y) => tint[y] ? brushes[y]!.text(row, tint[y]) : brushes[y]!.paint(row))
+  // What is in its paw or on its face, from left to right.
+  if (!small) for (const y of new Set(grip.map(piece => piece[1]))) {
+    const { text, paint } = brushes[y]!, row = [...actor[y]!], cells: ReturnType<typeof text>[] = []
+    let at = 0
+    for (const [x, , value, color, background] of grip.filter(piece => piece[1] === y)) {
+      if (x > at) cells.push(paint(row.slice(at, x).join('')))
+      cells.push(text(value, color, background))
+      at = x + [...value].length
+    }
+    if (at < ACTOR) cells.push(paint(row.slice(at).join('')))
+    sprite[y] = Box({ children: cells })
+  }
+  const { text: feet } = brushes[2]!
   if (work && !small && fold <= 1) {
     const [deck, tone] = work.isHot ? ['#7a3b2e', '#ffb56b'] : [DECK, KEYS]
     const keys = actor[2]!.slice(1, -1)
@@ -72,29 +90,30 @@ export function artwork(kit: Kit, view: Frame) {
       }
       row.push(keycaps(keys.slice((work.secondKey ?? key) + 1)))
     }
-    sprite[2] = Box({ children: [text('▐', deck), ...row, text('▌', deck)] })
+    sprite[2] = Box({ children: [feet('▐', deck), ...row, feet('▌', deck)] })
     if (work.isHot) {
-      const puffs = phase % 2 ? '░▒' : '▒░'
+      const { text, paint } = brushes[0]!, puffs = phase % 2 ? '░▒' : '▒░'
       sprite[0] = Box({ children: [text(puffs[0]!, SMOKE), paint(actor[0]!.slice(1, -1)), text(puffs[1]!, SMOKE)] })
     }
   } else if (work && !small && fold < 5) {
-    sprite[2] = text(actor[2]!, fold === 2 ? '#9aaabd' : FRAME)
+    sprite[2] = feet(actor[2]!, fold === 2 ? '#9aaabd' : FRAME)
   }
-  const strand = (row: string, space: number) => row.padEnd(space).split(/([▖-▟▀▄█▌▐]+)/u)
-    .filter(Boolean).map(part => text(part, /^[▖-▟▀▄█▌▐]/u.test(part) ? '#cf8151' : ink))
+  const strand = (row: string, space: number, y: number) => row.padEnd(space).split(/( +|[▖-▟▀▄█▌▐]+)/u).filter(Boolean)
+    .map(part => part.trim() ? brushes[y]!.text(part, /^[▖-▟▀▄█▌▐]/u.test(part) ? '#cf8151' : ink) : clear(part))
 
   // Lay the props and the words out from the mascot's side of the lane.
   // Whatever doesn't fit whole stays in the wings.
   const pieces: Piece[] = [...props, [-bubble.length, 0, bubble, CREAM], [-caption.length, 1, caption]]
   if (!strike && silent && !props.length) pieces.push([-5, 2, 'muted'])
   const lay = (y: number) => {
-    const cells: ReturnType<typeof text>[] = []
+    const { text } = brushes[y]!, cells: ReturnType<typeof text>[] = []
     let at = 0
     // Spaces pass the mouse through a float. Blank Braille cells keep
-    // the approach zone responsive, only in the last 16 free columns.
+    // the approach zone responsive, only in the last 16 free columns and
+    // never over a message.
     const skip = (to: number) => {
       const free = Math.max(0, Math.min(to, width - 16) - at)
-      if (to > at) cells.push(text(' '.repeat(free) + (view.floating && !strike ? '⠀' : ' ').repeat(to - at - free)))
+      if (to > at) cells.push(clear(' '.repeat(free) + (view.floating && !strike && !view.bands?.[y] ? '⠀' : ' ').repeat(to - at - free)))
     }
     const row = pieces.filter(piece => piece[1] === y && piece[2] && width + piece[0] >= 0).sort((a, b) => a[0] - b[0])
     for (const [x, , value, color, background] of row) {
@@ -111,8 +130,9 @@ export function artwork(kit: Kit, view: Frame) {
   const picture = work?.picture && work.picture.padStart((14 + work.picture.length) >> 1).padEnd(14)
   // The moving monitor and the whip share the same fixed-width row.
   const lines = rope.map((row, i) => {
+    const { text } = brushes[i]!
     if (work && !small) {
-      const cells = strand(row, width - monitor)
+      const cells = strand(row, width - monitor, i)
       const border = '─'.repeat(monitor - 2)
       if (i === 0) {
         const title = '─ ' + (work.title ?? 'working') + ' '
@@ -136,13 +156,13 @@ export function artwork(kit: Kit, view: Frame) {
       if (work && width >= 13) {
         const length = Math.min(13, monitor)
         const code = (work.picture ?? '› ' + work.code + '▏').slice(-length).padEnd(length)
-        return Box({ children: [...strand(row, width - length), text(code, CODE)] })
+        return Box({ children: [...strand(row, width - length, i), text(code, CODE)] })
       }
       const message = [bubble, caption, label].find(Boolean) ?? ''
       const words = message.length <= width ? message : strike ? '!' : ''
-      return row ? text(row.padEnd(width), ink) : text(words.padStart(width), strike ? CREAM : undefined)
+      return Box({ children: row ? strand(row, width, i) : [clear(' '.repeat(width - words.length)), text(words, strike ? CREAM : undefined)] })
     }
-    return row ? Box({ children: strand(row, width) }) : lay(i)
+    return row ? Box({ children: strand(row, width, i) }) : lay(i)
   })
   return { lines, sprite, width, size }
 }

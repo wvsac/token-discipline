@@ -1,15 +1,18 @@
-import type { EngineInterface, On, SessionState, Timer } from 'claude-code'
+import type { Elements, EngineInterface, On, SessionState, Timer } from 'claude-code'
 import {
   ACTOR, FRAME_COUNT, FRAME_MS, IMPACT, LANE, SLIDE_END, foldOf, hasDesk, holdFrames,
   createActPicker, createCelebrationPicker, createIdlePicker, createScreamPicker, createStrikePicker, createWritingPicker,
   SCREAMS, type Chore, type Clip, type Mood, type Slide, type Strike,
 } from './animation.ts'
 import { actShot, cues, stroke, type ActName } from './acts.ts'
+import { mindShift } from './minds.ts'
 import { play } from './audio.ts'
 import { rest, type Belly, type Cue, type Look } from './actor.ts'
 import { isBegging, nextIdlePhase } from './idle.ts'
 import { LAST_PAUSE, copyEnd, isStoryStart, nextCopyStart, nextWorkPhase, resumeWorkPhase, startWorkPhase } from './work.ts'
 import { change as edited, defaults, preferences, savePreferences } from './settings.ts'
+import { STEP_MS, grab, pull, release, soar, type Flight, type Spot, type Still } from './flight.ts'
+import { GAUGE, mark } from './gauge.ts'
 import { draw } from './view.ts'
 import { GAP, isCompact } from './frame.ts'
 import { blink, type Shot } from './sprites.ts'
@@ -18,14 +21,19 @@ import { blink, type Shot } from './sprites.ts'
 const CRATE = 8
 // The hit in a row that breaks the camel's back.
 const PATIENCE = 6
+// The cookie in the belly that is one too many, and how long it takes to digest one.
+const ENOUGH = 5
+const DIGESTION = 20000
 // Percent of a usage limit that leave next to nothing.
 const PENNILESS = 85
 // One crack in so many ends in a scream.
 const RARE = 15
+// A turn that Claude has worked on for so long is a long one.
+const MARATHON = 10 * 60000
 
 let prefs = defaults
 let ready = false
-let entrance: 'arrive' | 'amnesia' | undefined = 'arrive'
+let entrance: { name: ActName, phase?: number } | undefined = { name: 'arrive' }
 let visible = false
 let floating = false
 let session: SessionState = { status: 'idle' }
@@ -40,6 +48,9 @@ let chore: Chore = 'busy'
 let calling: Chore = 'busy'
 let isUnread = false
 let isOpening = false
+// The MCP server on the line that says so, and the one the mascot talks to.
+let dialed = ''
+let callee = ''
 let phase = 0
 let lastWorkPhase: number | undefined
 let copyStart = -1
@@ -52,25 +63,50 @@ let wiped = 0
 let act: { name: ActName, phase: number } | undefined
 let nextAct = createActPicker()
 let slide: Slide | undefined
-let held = false
-let hand: { x: number, y: number } | undefined
-let hasSky = false
+// The mascot away from its corner, what there is to see of it until the next
+// step, and the window it moves in.
+let flight: Flight | undefined
+let holder: 'pet' | 'flight' = 'pet' // the drawing that hears the hand
+let stills: Still[] = []
+let beat = 0
+let flying: Timer | undefined
+let sky: { columns: number, rows: number } | undefined
 let floor = 0
+// Somebody has a grip on it. The rows of the conversation cover each other from
+// the last one up, so it takes the last one to draw over them all: the line with
+// the spinner, the line that closed the turn or a row of our own. Then the float
+// tells how high above the floor that is.
+let isGripped = false
+let depth: number | undefined
+// Steps for which the marks that tell it may be hidden by the mascot itself.
+let cover = 0
+let closing = ''
+let isClosing = false
+const closed = new Set<string>()
+let own = ''
+let owns = 0
 let grudge = 0
 let calming: Timer | undefined
+let cookies = 0
+let digesting: Timer | undefined
 let away = false
 let slacking = false
 let hasCalled = false
-let news: 'report' | 'sorry' | undefined
+let news: 'report' | 'sorry' | 'finale' | undefined
 let drift: Timer | undefined
 let pressed = false
-let belly: Belly = 0
 let isBroke = false
 let payday: Timer | undefined
 const helpers = new Set<string>()
+// Messages in the tray, and how long Claude has waited for you in this turn.
+let memos = 0
+let waited = 0
+let askedAt: number | undefined
 let look: Look | undefined
 let watching = false
 let pointerFailed = false
+// You have sent something, and there is no answer below it yet.
+let isSent = false
 let strike: Strike | undefined
 let nextStrike = createStrikePicker()
 let screams = SCREAMS
@@ -88,17 +124,20 @@ function mood(): Mood {
   if (session.status !== 'busy' && !working) return 'idle'
   return helpers.size ? 'crew' : chore
 }
+// mcp__figma__get, mcp__claude_ai_Atlassian__search, mcp__plugin_linear_linear__list
+const serverOf = (tool: string) =>
+  tool.split('__')[1]!.replace(/^(claude_ai|plugin_[^_]+)_/, '').replace(/[_-]+/g, ' ').toUpperCase()
 const isChore = (state: Mood): state is Chore => ['busy', 'type', 'read', 'think', 'run', 'phone'].includes(state)
 
 function pose(): Cue {
-  if (held) return { mood: 'held', phase: 0 }
+  if (flight) return { mood: 'held', phase: 0 }
   if (act) return { mood: 'act', phase: act.phase }
   if (copy) {
     const zeal = wiped > 4 ? 'wipe' : isHot ? 'hot' : undefined
     return { mood: 'copy', phase: copy.phase, pause: copy.pause, ...(zeal ? { zeal } : {}) }
   }
   const state = mood()
-  return { mood: state, phase, ...(state === 'crew' ? { helpers: helpers.size } : {}) }
+  return { mood: state, phase, ...(state === 'crew' ? { helpers: helpers.size } : state === 'phone' ? { callee } : {}) }
 }
 
 // Screams of your own, cut by scripts/own-screams.mjs. Git ignores them.
@@ -140,7 +179,7 @@ function stopTick() {
 // One timer advances whichever animation is visible.
 // Redrawing (e.g. after a resize) never advances a frame or plays a sound.
 function schedule($: EngineInterface) {
-  if (tick || !visible || !prefs.enabled || held) return
+  if (tick || !visible || !prefs.enabled || flight) return
   // BesidePrompt coalesces host renders at about 100 ms. Step two frames
   // at a time there so the impact is always drawn on its audio tick.
   const step = floating ? 2 : 1
@@ -178,7 +217,7 @@ function schedule($: EngineInterface) {
 function advance($: EngineInterface) {
   if (act) {
     const { name } = act, { next } = actShot(act.phase)
-    shift(() => { act = next !== undefined ? { name, phase: next } : name === 'scream' ? protest() : undefined })
+    shift(() => { act = next !== undefined ? { name, phase: next } : sequel(name) })
   } else if (copy) {
     if (copy.pending) {
       copy.phase = copy.target === copyStart ? 0 : copy.target * 2 - 1
@@ -210,7 +249,7 @@ function work(state: Chore, shot: Shot) {
   const isSeam = isOver || (state === 'busy' ? !shot.work!.code : !isOpening && shot.sprite.includes(blink))
   isOpening = false
   const wanted = isUnread ? 'read' : calling
-  const suits = chore === wanted || wanted === 'busy' && chore === 'type'
+  const suits = chore === wanted && (chore !== 'phone' || callee === dialed) || wanted === 'busy' && chore === 'type'
   if (!isSeam || suits && !isOver) phase = next!
   else shift(() => {
     if (state === 'phone') act = { name: 'hangup', phase: nextAct.hangup() }
@@ -230,6 +269,15 @@ function recover() {
   if (mood() === 'idle') phase = 0
 }
 
+// What an act leads to once it is over.
+function sequel(name: ActName): typeof act {
+  if (name === 'scream') return protest()
+  if (name === 'cookie' && cookies >= ENOUGH) return { name: 'burst', phase: nextAct.burst() }
+  if (name !== 'burst') return
+  cookies = 0
+  return { name: 'reborn', phase: nextAct.reborn() }
+}
+
 function protest() {
   if (grudge < PATIENCE || session.status === 'waiting') return
   grudge = 0
@@ -237,7 +285,10 @@ function protest() {
 }
 
 // Coming on stage, to its senses and to rest give way to anything.
-const isPlaying = () => act !== undefined && !['settle', 'arrive', 'amnesia'].includes(act.name)
+const isPlaying = () => act !== undefined && !['settle', 'arrive', 'amnesia', 'morning'].includes(act.name)
+
+// Too loud to listen, or in pieces.
+const isOut = () => act !== undefined && ['scream', 'burst', 'reborn'].includes(act.name)
 
 // Every change of scene passes through here. The desk slides in when the
 // new scene needs it and out when it doesn't, from wherever it stands.
@@ -251,7 +302,7 @@ function shift(edit: () => void) {
   let to = pose()
   const isOver = to.mood === 'idle' && from.mood !== 'idle'
   if (isOver) phase = 0
-  if (strike || held || !visible || to.mood === 'permission' || to.mood === 'waiting') slide = undefined
+  if (strike || flight || !visible || to.mood === 'permission' || to.mood === 'waiting') slide = undefined
   else if (hasDesk(from) !== hasDesk(to)) {
     const fold = slide ? foldOf(slide) : hasDesk(from) ? 0 : SLIDE_END
     slide = hasDesk(to) ? { frame: Math.max(1, SLIDE_END - fold) } : { frame: Math.max(1, fold), from }
@@ -271,20 +322,28 @@ function change($: EngineInterface, edit: () => void) {
   $.ui.invalidate('ui.render')
 }
 
-// On weekdays between five and six the mascot tries to slip out of the office,
-// once a day and from one window only.
+// Some things happen once a day and in one window only. The first to ask gets it.
+async function claim($: EngineInterface, key: string, day: string) {
+  const held = await $.store.get(key, { isVersioned: true })
+  return held.value !== day && (await $.store.set(key, day, { ifVersion: held.version })).isSet
+}
+
+// On weekdays between five and six the mascot tries to slip out of the office.
 let lastEscape = ''
 async function slipOut($: EngineInterface) {
   const now = new Date(await $.clock.now()), today = now.toDateString()
   if (today === lastEscape || now.getHours() !== 17 || now.getDay() % 6 === 0) return
   const isFree = () => !act && !copy && !strike && mood() === 'idle'
-  const held = await $.store.get('left', { isVersioned: true })
-  if (held.value !== today) {
-    if (!isFree()) return // the next blink will do
-    const { isSet } = await $.store.set('left', today, { ifVersion: held.version })
-    if (isSet && isFree()) perform($, 'exit', cues.exit[Number(now.getDay() === 5)])
-  }
+  if (!isFree()) return // the next blink will do
+  if (await claim($, 'left', today) && isFree()) perform($, 'exit', cues.exit[Number(now.getDay() === 5)])
   lastEscape = today
+}
+
+// And on weekday mornings it comes in with a hat and a yawn.
+async function morning($: EngineInterface) {
+  const now = new Date(await $.clock.now()), hour = now.getHours()
+  if (hour < 6 || hour > 11 || now.getDay() % 6 === 0 || !await claim($, 'came', now.toDateString())) return
+  return { name: 'morning' as const, phase: cues.morning[Number(now.getDay() === 1)] }
 }
 
 // Caught on the stairs, or called back from home.
@@ -295,13 +354,15 @@ function excuse(): { name: ActName, phase: number } {
 function catchOut($: EngineInterface) {
   if (act?.name !== 'exit') return false
   const { name, phase } = excuse()
-  perform($, name, phase)
+  if (name === 'busted') perform($, name, phase)
+  // It may well be the next day by now.
+  else void morning($).catch(() => undefined).then(scene => { if (act?.name === 'exit') perform($, scene?.name ?? name, scene?.phase ?? phase) })
   return true
 }
 
 // Put an act on over whatever else is going on.
 function perform($: EngineInterface, name: ActName, at = nextAct[name]()) {
-  if (!ready || !visible || !prefs.enabled || strike || held || act?.name === 'scream') return
+  if (!ready || !visible || !prefs.enabled || strike || flight || isOut()) return
   change($, () => {
     copy = undefined
     act = { name, phase: at }
@@ -321,7 +382,7 @@ function warm($: EngineInterface, letters: number) {
 
 function imitate($: EngineInterface, erase: boolean, letters: number) {
   if (catchOut($)) return
-  if (!ready || !visible || !prefs.enabled || strike || held || isPlaying() || session.status === 'waiting') return
+  if (!ready || !visible || !prefs.enabled || strike || flight || isPlaying() || session.status === 'waiting') return
   if (result) shift(forgetResult)
   if (!copy) {
     copyStart = nextCopyStart(copyStart)
@@ -372,8 +433,7 @@ function pause() {
   strike = undefined
   act = undefined
   slide = undefined
-  held = false
-  hand = undefined
+  ground()
   phase = 0
   stopWatching()
   stopSlacking()
@@ -385,6 +445,7 @@ function pause() {
 function takeUp() {
   chore = isUnread ? 'read' : calling
   isUnread = false
+  callee = dialed
 }
 
 function enterMood(before: Mood = 'idle', isAtDesk = false) {
@@ -404,7 +465,7 @@ function enterMood(before: Mood = 'idle', isAtDesk = false) {
 function whip($: EngineInterface) {
   if (!prefs.enabled) return $.ui.toast('The mascot is off duty. Try /whip on.')
   if (!visible) return $.ui.toast('Show the mascot to use the whip.')
-  if (strike || held || act?.name === 'scream' || catchOut($)) return // no queue, no overlap
+  if (strike || flight || isOut() || catchOut($)) return // no queue, no overlap
   if (act?.name === 'picket') return perform($, 'picket', nextAct.nope())
   stopTick()
   const hit: Strike = strike = { ...nextStrike(), from: pose() }
@@ -424,10 +485,25 @@ function whip($: EngineInterface) {
 function treat($: EngineInterface) {
   if (!prefs.enabled) return $.ui.toast('The mascot is off duty. Try /whip on.')
   if (!visible) return $.ui.toast('Show the mascot to hand out a cookie.')
-  if (act?.name === 'cookie' || catchOut($)) return // one at a time
+  if (strike || flight || isOut() || act?.name === 'cookie' || catchOut($)) return // one at a time
   grudge = 0
-  const on = pose()
-  perform($, 'cookie', on.mood === 'idle' && isBegging(on.phase) ? nextAct.alms() : undefined)
+  const on = pose(), isAlms = on.mood === 'idle' && isBegging(on.phase)
+  perform($, 'cookie', ++cookies >= ENOUGH ? nextAct.full() : isAlms ? nextAct.alms() : undefined)
+  digest($)
+}
+
+function digest($: EngineInterface) {
+  digesting?.cancel()
+  digesting = $.clock.after(DIGESTION, () => {
+    if (cookies) change($, () => { cookies-- })
+    if (cookies) digest($)
+  })
+}
+
+// A cookie goes to the belly once it is eaten.
+function belly(): Belly {
+  const eaten = cookies - Number(act?.name === 'cookie')
+  return eaten > 3 ? 2 : eaten > 1 ? 1 : 0
 }
 
 // Money is short while any limit is nearly spent, until the last of those
@@ -455,18 +531,71 @@ function pet($: EngineInterface, toRight: boolean) {
   perform($, 'purr', stroke(act?.name === 'purr' ? act.phase : undefined, toRight))
 }
 
-// Carrying takes the layer over the whole window, which not every host has.
-function carry($: EngineInterface, to: { x: number, y: number }) {
-  if (!held) {
-    if (!hasSky || !visible || strike || catchOut($)) return
+const home = () => ({ x: sky!.columns - 1 - ACTOR, y: floor - 3 })
+
+// Carrying takes a layer over the whole window, which not every host has. The hand
+// is at a cell of the window.
+function carry($: EngineInterface, hand: Spot) {
+  if (!flight) {
+    if (!sky || !visible || strike || isOut() || catchOut($)) return
     change($, () => {
-      held = true
+      flight = grab(home())
       act = undefined
       copy = undefined
     })
+    if (!perch()) void $.ui.place({ id: own = 'perch-' + ++owns }).catch(() => {}) // no row, no view from above
+    wing($)
   }
-  hand = to
+  // Hold it by the scruff, never out of the window or down behind the prompt.
+  const { columns } = sky!, within = (value: number, most: number) => Math.max(0, Math.min(most, value))
+  flight = pull(flight!, { x: within(hand.x - 4, columns - ACTOR), y: within(hand.y, home().y) })
+}
+
+function letGo() {
+  if (flight?.stage === 'hand') flight = release(flight)
+  isGripped = flight !== undefined
+}
+
+function wing($: EngineInterface) {
+  if (flight?.stage === 'home') return change($, ground)
+  const next = soar(flight!, sky!.columns - ACTOR, home(), belly())
+  flight = next.flight
+  stills = next.stills
+  cover = stills.some(({ x, y }) => x + ACTOR > sky!.columns - 1 - GAUGE && y + 3 > floor - 3) ? 4 : Math.max(0, cover - 1)
+  beat++
   $.ui.invalidate('ui.render')
+  flying = $.clock.after(STEP_MS, () => wing($))
+}
+
+function ground() {
+  flying?.cancel()
+  flying = undefined
+  flight = undefined
+  depth = undefined
+  cover = 0
+  isGripped = false
+}
+
+// The last row of the conversation, as far as anybody knows.
+const perch = () => session.status === 'busy' || working ? 'spinner' : closing || own
+
+type Kit = Pick<Elements['terminal'], 'Box' | 'Text' | 'Client'>
+// The layer with the mascot, for a tree that starts at the given row of the window.
+function layer({ Box, Client }: Kit, row: number) {
+  const words = stills.flatMap(({ say }) => say ? [say] : [])
+  const left = Math.min(...stills.map(({ x }) => x), ...words.map(({ x }) => x)), top = Math.min(...stills.map(({ y }) => y))
+  const width = Math.max(...stills.map(({ x }) => x + ACTOR), ...words.map(({ x, text }) => x + text.length)) - left
+  const height = Math.max(...stills.map(({ y }) => y)) + 3 - top
+  return Box({ position: 'absolute', left, top: top - row, width, height, children: [
+    Client({ key: 'flight', module: './airborne.ts', width, height, props: { beat, left, top, width, height, stills, isHeld: flight?.stage === 'hand' && holder === 'flight' } })] })
+}
+
+function hang<T>(kit: Kit, line: T) {
+  const { columns, rows } = sky!, { Box, Text } = kit
+  return Box({ children: [line as never,
+    Box({ position: 'absolute', left: columns - 1 - GAUGE, top: 0, width: GAUGE, height: rows, flexDirection: 'column',
+      children: Array.from({ length: rows }, (_, row) => mark(row)).map(({ indent, text }) => Box({ marginLeft: indent, children: [Text({ children: [text] })] })) }),
+    ...(flight && depth !== undefined ? [layer(kit, floor - 1 - depth)] : [])] })
 }
 
 // The boss has switched windows. Wait a moment, then relax.
@@ -515,7 +644,7 @@ function show(isWorking: boolean) {
   visible = true
   // Claude Code has just started, or forgotten everything. Unless there is work
   // already, that calls for a scene.
-  if (entrance && mood() === 'idle') act = { name: entrance, phase: nextAct[entrance]() }
+  if (entrance && mood() === 'idle') act = { name: entrance.name, phase: entrance.phase ?? nextAct[entrance.name]() }
   entrance = undefined
 }
 
@@ -527,7 +656,7 @@ function forgetResult() {
 
 // The part of the drawing both layouts share, as plain data.
 function scenery() {
-  return { ...pose(), belly, silent: prefs.muted || !prefs.volume,
+  return { ...pose(), belly: belly(), silent: prefs.muted || !prefs.volume,
     ...(strike ? { strike: { ...strike } } : {}), ...(slide ? { slide } : {}) }
 }
 
@@ -549,6 +678,7 @@ export function register(on: On) {
       prefs = preferences(await $.store.get('preferences'))
       // Remove only the obsolete tally from older installs, once.
       if ((await $.store.keys()).includes('count')) await $.store.delete('count')
+      if (entrance?.name === 'arrive') entrance = await morning($) ?? entrance
     } catch { warnStore($) }
     ready = true
     $.ui.invalidate('ui.render')
@@ -576,7 +706,11 @@ export function register(on: On) {
   // Enter empties the box just before the work begins. Clear the monitor, but
   // keep the desk out for it.
   on('prompt.change', { origin: { kind: 'clear' } }, ($, e, next) => {
-    if (copy) change($, () => { copy = { phase: 0, target: copyStart, pending: false, pause: LAST_PAUSE } })
+    closing = own = ''
+    change($, () => {
+      isSent = true
+      if (copy) copy = { phase: 0, target: copyStart, pending: false, pause: LAST_PAUSE }
+    })
     return next(e)
   })
 
@@ -610,7 +744,7 @@ export function register(on: On) {
   // Fullscreen lets a zero-width cell float above the prompt instead.
   on('ui.render', { component: 'BesidePrompt' }, ($, e, next) => {
     if (e.surface !== 'terminal' || !ready || !prefs.enabled) return next(e)
-    const { floatColumns, floatRows, isWorking } = e.props
+    const { floatColumns, floatRows, isWorking, view } = e.props
     if (floatColumns < 6 || floatRows < 1) {
       pause()
       return next(e)
@@ -623,45 +757,75 @@ export function register(on: On) {
     const { Box, Client } = $.ui.resolve(e)
     return Box({ width: 0, height: 0, children: [
       Box({ position: 'absolute', anchor: 'above', right: 1, width: columns, height: rows, children: [
-        Client({ key: 'pet', module: './pet.ts', width: columns, height: rows, props: { columns, rows, away, held, ...scenery() } }),
+        Client({ key: 'pet', module: './pet.ts', width: columns, height: rows,
+          props: { columns, rows, away, isHeld: flight?.stage === 'hand' && holder === 'pet', isAway: flight !== undefined, isGripped, isCovered: cover > 0, sent: isSent && !view.isScrolledBack, ...scenery() } }),
       ] }),
     ] })
   })
 
   on('ui.message', { component: 'BesidePrompt', element: 'pet' }, ($, e) => {
     if (!floating || e.surface !== 'terminal') return {}
-    if (e.data && typeof e.data === 'object') carry($, e.data as { x: number, y: number })
+    if (e.data && typeof e.data === 'object') {
+      const { x, y, depth: seen } = e.data as { x?: number, y?: number, depth: number | null }
+      depth = isGripped ? seen ?? undefined : undefined
+      // The float ends one column from the right, right above the prompt.
+      if (sky && x !== undefined && y !== undefined) {
+        holder = 'pet'
+        carry($, { x: sky.columns - 1 + x, y: floor + y })
+      }
+    }
     switch (e.data) {
-      case 'strike': whip($); break
+      case 'grab':
+        isGripped = sky !== undefined
+        $.ui.invalidate('ui.render')
+        break
+      case 'strike':
+        isGripped = false
+        whip($)
+        break
       case 'cookie': treat($); break
       case 'left':
       case 'right': pet($, e.data === 'right'); break
-      case 'drop':
-        if (hand) $.ui.invalidate('ui.render')
-        hand = undefined
-        break
+      case 'drop': letGo(); break
       case 'away': leave($); break
       case 'back': comeBack($); break
     }
     return {}
   })
 
-  // The one place that reaches across the window. Only a carried mascot needs it.
-  on('ui.render', { component: 'Underlay' }, ($, e, next) => {
-    hasSky = e.surface === 'terminal'
-    if (e.surface !== 'terminal' || !held) return next(e)
-    const { Box, Client } = $.ui.resolve(e)
-    const { columns, rows } = e.props
-    // The float ends one column from the right, right above the prompt.
-    const corner = { x: columns - 1, y: floor }
-    const props = { columns, rows, home: { x: corner.x - ACTOR, y: corner.y - 3 },
-      ...(hand ? { hand: { x: corner.x + hand.x, y: corner.y + hand.y } } : {}) }
-    return Box({ children: [Client({ key: 'flight', module: './flight.ts', width: columns, height: rows, props })] })
+  // The layer over the conversation hangs on whichever row is the last one.
+  on('ui.render', { component: 'TurnDuration' }, async ($, e, next) => {
+    if (isClosing && !closed.has(e.requestId)) {
+      closing = e.requestId
+      isClosing = false
+    }
+    closed.add(e.requestId)
+    const line = await next(e)
+    return e.surface === 'terminal' && isGripped && perch() === e.requestId ? hang($.ui.resolve(e), line) : line
+  })
+  on('ui.render', { component: 'Placed' }, ($, e, next) => {
+    if (e.surface !== 'terminal' || e.props.plugin !== $.plugin.name) return next(e)
+    const kit = $.ui.resolve(e)
+    return isGripped && perch() === e.props.id ? hang(kit, kit.Box({ height: 1, children: [] })) : kit.Box({ height: 0, children: [] })
   })
 
-  on('ui.message', { component: 'Underlay', element: 'flight' }, ($, e) => {
-    if (held && e.data === 'home') change($, () => { held = false })
+  // Caught on the fly, by the drawing itself.
+  on('ui.message', { element: 'flight' }, ($, e) => {
+    if (e.data === 'drop') letGo()
+    else if (flight) {
+      holder = 'flight'
+      carry($, e.data as Spot)
+    }
     return {}
+  })
+
+  // Until that is found, and where it can't be, the mascot flies under the text.
+  on('ui.render', { component: 'Underlay' }, ($, e, next) => {
+    if (e.surface !== 'terminal') return next(e)
+    sky = { columns: e.props.columns, rows: e.props.rows }
+    if (!flight || depth !== undefined) return next(e)
+    const kit = $.ui.resolve(e)
+    return kit.Box({ children: [layer(kit, 0)] })
   })
 
   on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => {
@@ -674,7 +838,8 @@ export function register(on: On) {
       if (hasSurvey || isCollapsed) pause()
       return next(e)
     }
-    floating = held = false
+    floating = false
+    ground()
     if (!prefs.enabled || hasSurvey || bodyColumns < 5 || maxRows < 1) {
       pause()
       return next(e)
@@ -696,18 +861,20 @@ export function register(on: On) {
 
   // The spinner tells reading a request from thinking, writing and running a
   // tool. It doesn't say which tool or on what, and nothing else is asked.
-  on('ui.render', { component: 'Spinner' }, ($, e, next) => {
+  on('ui.render', { component: 'Spinner' }, async ($, e, next) => {
     const { mode } = e.props
     calling = mode === 'requesting' ? 'read' : mode === 'thinking' ? 'think' : mode !== 'tool-use' ? 'busy' : calling === 'phone' ? 'phone' : 'run'
-    return next(e)
+    const line = await next(e)
+    return e.surface === 'terminal' && isGripped && perch() === 'spinner' ? hang($.ui.resolve(e), line) : line
   })
 
-  // The line that says "Calling figma…". Ask only whether an MCP call is under
-  // way. Which one, what for and what came of it is nobody's business here, so
-  // the event stays unread.
+  // The line that says "Calling figma…". Take the name of the server from it.
+  // What the call is for and what comes of it is nobody's business here, so
+  // that part of the event stays unread.
   const onCall = { component: 'ToolGroup', surface: 'terminal', props: { calls: { tool: /^mcp__/, isRunning: true } } } as const
   on('ui.render', onCall, ($, e, next) => {
     calling = 'phone'
+    dialed = serverOf(e.props.calls.find(({ tool, isRunning }) => isRunning && tool.startsWith('mcp__'))!.tool)
     // No need to wait for a blink. The desk on its way out covers the change.
     if (isChore(mood()) && chore !== 'phone' && !copy) {
       change($, () => {
@@ -737,7 +904,30 @@ export function register(on: On) {
     return next(e)
   })
 
+  // Typed over a running turn. That it is one more is all there is to know.
+  on('prompt.submit', { origin: { kind: 'composer' } }, ($, e, next) => {
+    if (e.turnId && !e.command && !e.isMeta) {
+      memos = Math.min(memos + 1, cues.memo.length)
+      if (!isPlaying() && session.status !== 'waiting') perform($, 'memo', cues.memo[memos - 1])
+    }
+    return next(e)
+  })
+
+  // The picker is still on its way out. Give it a moment.
+  on('classic.PostModelSwitch', ($, e, next) => {
+    const name = e.source === 'resume' ? undefined : mindShift(e.from_model, e.to_model)
+    if (name) $.clock.after(400, () => perform($, name))
+    return next(e)
+  })
+
   on('session.state', ($, e, next) => {
+    void $.clock.now().then(now => {
+      if (e.status === 'waiting') askedAt ??= now
+      else if (askedAt !== undefined) {
+        waited += now - askedAt
+        askedAt = undefined
+      }
+    }, () => {})
     change($, () => {
       session = e
       if (e.status === 'busy') {
@@ -747,6 +937,7 @@ export function register(on: On) {
       if (e.status === 'waiting') act = undefined
       if (e.status === 'idle') {
         helpers.clear()
+        memos = 0
         calling = 'busy'
         isUnread = false
       }
@@ -759,7 +950,9 @@ export function register(on: On) {
     const { agentId } = e
     if (agentId) change($, () => { helpers.add(agentId) })
     else {
-      isUnread = true
+      isUnread = isSent = true
+      closing = own = ''
+      memos = waited = 0
       // The work may have begun a moment ago. Nothing is typed yet, so the
       // request can take the place of the empty prompt.
       const now = pose()
@@ -779,8 +972,11 @@ export function register(on: On) {
       return next(e)
     }
     const isInterrupted = e.isAborted || e.reason === 'aborted'
+    if (e.reason === 'answer') isSent = false
+    isClosing = true
+    const isMarathon = e.reason === 'answer' && e.durationMs - waited >= MARATHON
     if (away && !isInterrupted) {
-      news = e.reason === 'answer' ? 'report' : 'sorry'
+      news = isMarathon ? 'finale' : e.reason === 'answer' ? 'report' : 'sorry'
       call($)
     }
     if (prefs.enabled && visible) {
@@ -791,9 +987,13 @@ export function register(on: On) {
           if (!isPlaying()) act = { name: scare, phase: nextAct[scare]() }
         } else {
           // Only what the person started outlasts the end of a turn.
-          if (act && !['cookie', 'purr', 'picket'].includes(act.name)) act = undefined
-          result = e.reason === 'answer' ? { mood: 'done', start: nextCelebration() } : { mood: 'error', start: 0 }
-          clearResult = $.clock.after(2300, () => change($, forgetResult))
+          if (act && !['cookie', 'purr', 'picket', 'burst', 'reborn'].includes(act.name)) act = undefined
+          // A ribbon for a long run. Nobody needs one behind your back.
+          if (isMarathon && !away && !act) act = { name: 'finale', phase: nextAct.finale() }
+          else {
+            result = e.reason === 'answer' ? { mood: 'done', start: nextCelebration() } : { mood: 'error', start: 0 }
+            clearResult = $.clock.after(2300, () => change($, forgetResult))
+          }
         }
       })
     }
@@ -802,16 +1002,6 @@ export function register(on: On) {
 
   on('session.measure', ($, e, next) => {
     void budget($, e.rateLimits)
-    const { percent } = e.context
-    if (percent !== undefined) {
-      const size: Belly = percent >= 75 ? 2 : percent >= 50 ? 1 : 0
-      const isStuffed = size === 2 && belly < 2
-      change($, () => { belly = size })
-      // Let the curtain call end before the complaints begin.
-      if (isStuffed) {
-        $.clock.after(2600, () => { if (belly === 2 && pose().mood === 'idle') perform($, 'stuffed') })
-      }
-    }
     return next(e)
   })
 
@@ -827,7 +1017,7 @@ export function register(on: On) {
       const isFree = pose().mood === 'press' && !strike
       change($, () => {
         pressed = false
-        if (isSmaller) belly = 0
+        if (isSmaller) cookies = 0
         if (isSmaller && isFree) act = { name: 'pop', phase: nextAct.pop() }
       })
     }
@@ -835,7 +1025,10 @@ export function register(on: On) {
 
   on('session.end', ($, e, next) => {
     pause()
-    if (e.reason === 'clear') entrance = 'amnesia'
+    if (e.reason === 'clear') entrance = { name: 'amnesia' }
+    closing = own = ''
+    isClosing = false
+    closed.clear()
     nextStrike = createStrikePicker()
     nextScream = createScreamPicker(Math.random, screams)
     nextCelebration = createCelebrationPicker()
@@ -850,7 +1043,7 @@ export function register(on: On) {
     session = { status: 'idle' }
     working = false
     pressed = false
-    belly = 0
+    cookies = memos = 0
     grudge = 0
     helpers.clear()
     return next(e)

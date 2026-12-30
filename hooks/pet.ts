@@ -2,10 +2,11 @@ import type { Beneath, ClientModule } from 'claude-code'
 import { ACTOR, type Look } from './actor.ts'
 import { TICK_MS, later, motion } from './animation.ts'
 import { artwork, GAP, isCompact, type Frame } from './frame.ts'
+import { GAUGE, depthOf, isMark } from './gauge.ts'
 
 // Find a contiguous gap in the right corner. Prefer all three rows, then
 // a compact face on a single clear row, the same one as before if it can.
-// Never draw over reported output.
+// Never draw over text.
 function layout(columns: number, rows: number, beneath: readonly Beneath[], isDucked: boolean, last?: number) {
   function gap(top: number, height: number) {
     const occupied = beneath.filter(b => b.y < top + height && b.y + b.rows > top)
@@ -38,12 +39,13 @@ function follow(x: number, stroke: Stroke = { edge: x, way: 0, count: 0 }): Stro
   return Math.abs(moved) > 2 ? { edge: x, way, count: stroke.count + 1 } : stroke
 }
 
-type Props = Omit<Frame, 'floating' | 'look'> & { away: boolean, held: boolean }
+type Props = Omit<Frame, 'floating' | 'look' | 'bands'> & { away: boolean, isHeld: boolean, isAway: boolean, isGripped: boolean, isCovered: boolean, sent: boolean }
 type State = {
   look?: Look
   press?: { x: number, y: number }
   stroke?: Stroke
   isDragging?: boolean
+  depth?: number
   // The host's drawing on show, and how many ticks ago it arrived.
   tween?: { of: string, ticks: number }
   // Squeezed into one row, which one, and the latest try to stand up again.
@@ -54,7 +56,18 @@ const pet: ClientModule<Props, State> = (props, surface) => {
   const { Box } = surface.elements
   const update = (edit: Partial<State>) => surface.setState({ ...surface.state, ...edit })
   const { duck, tween } = surface.state ?? {}
-  const slot = layout(props.columns, props.rows, surface.beneath, duck !== undefined, duck?.top)
+  // What you send is painted from edge to edge, whatever its length, and the
+  // mascot stays in front of it. At any other time the same shape is a line of
+  // text that ends at the very edge.
+  const isBand = (b: Beneath) => props.sent && b.kind === 'conversation' && b.columns >= props.columns
+  // The marks under the last row are no text. They outlast the grip for a moment.
+  const marks = props.columns - GAUGE
+  const heard = depthOf(surface.beneath, marks, props.rows) ?? (props.isCovered ? surface.state?.depth : undefined)
+  const depth = props.isGripped || surface.state?.depth !== undefined ? heard : undefined
+  const isText = (b: Beneath) => !isBand(b) && !(depth !== undefined && isMark(b, marks))
+  const slot = layout(props.columns, props.rows, surface.beneath.filter(isText), duck !== undefined, duck?.top)
+  const bands = Array.from({ length: slot.rows }, (_, y) =>
+    surface.beneath.some(b => isBand(b) && b.y <= slot.top + y && b.y + b.rows > slot.top + y))
   const small = isCompact(slot.columns, slot.rows)
   const size = small ? (slot.columns < 6 ? 3 : 5) : ACTOR
   const edge = slot.left + slot.columns - size
@@ -77,7 +90,13 @@ const pet: ClientModule<Props, State> = (props, surface) => {
 
   // The float keeps hearing a held pointer past its own edges. Count from its
   // bottom right corner, the one the host knows the place of.
-  const report = (x: number, y: number) => surface.post({ x: x - props.columns, y: y - props.rows })
+  // The host draws the mascot over the conversation as soon as it knows where the
+  // last row is, and that can be told from here alone.
+  const report = (x: number, y: number) => surface.post({ x: x - props.columns, y: y - props.rows, depth: depth ?? null })
+  if (depth !== surface.state?.depth) {
+    update({ depth })
+    surface.post({ depth: depth ?? null })
+  }
 
   // BesidePrompt floats have no native buttons or keyboard focus. Only a
   // press within the sprite counts, even when the display moves.
@@ -95,7 +114,10 @@ const pet: ClientModule<Props, State> = (props, surface) => {
     const onPet = inside && e.x >= edge
     if (e.type === 'down' && onPet && !props.strike) {
       if (e.button === 'right') return surface.post('cookie')
-      if (e.button === 'left') return update({ press: { x: e.x, y: e.y }, stroke: undefined })
+      if (e.button === 'left') {
+        surface.post('grab')
+        return update({ press: { x: e.x, y: e.y }, stroke: undefined })
+      }
     }
     // A press can become a click or a pull. Crossing into the next cell is
     // only a wobble, and the whip waits for the button to come up.
@@ -106,7 +128,8 @@ const pet: ClientModule<Props, State> = (props, surface) => {
     }
     // The button can come up where nobody reports it.
     const press = e.type === 'move' && !e.button ? undefined : state.press
-    if (press && isPull && !small) {
+    if (state.press && !press) surface.post('drop')
+    if (press && isPull && props.rows > 2) {
       const isDragging = !surface.isMotionReduced && !props.strike
       if (isDragging) report(e.x, e.y)
       return update({ press: undefined, isDragging })
@@ -131,9 +154,9 @@ const pet: ClientModule<Props, State> = (props, surface) => {
   })
 
   if (surface.isWindowFocused === props.away) surface.post(props.away ? 'back' : 'away')
-  if (props.held) {
+  if (props.isAway) {
     // A dialog may have dropped this drawing in mid-air.
-    if (!surface.state?.isDragging) surface.post('drop')
+    if (props.isHeld && !surface.state?.isDragging) surface.post('drop')
     return Box({ children: [] })
   }
   if (slot.columns < 5) return Box({ children: [] })
@@ -151,9 +174,9 @@ const pet: ClientModule<Props, State> = (props, surface) => {
     })
   }
   const { sprite, width, lines } = artwork(surface.elements, {
-    ...later(props, span && tween?.of === of ? tween.ticks : 0), ...slot, floating: true, look: surface.state?.look,
+    ...later(props, span && tween?.of === of ? tween.ticks : 0), ...slot, bands, floating: true, look: surface.state?.look,
   })
-  return Box({ marginLeft: slot.left, marginTop: slot.top, width: slot.columns, height: slot.rows,
+  return Box({ marginLeft: slot.left, marginTop: slot.top, width: slot.columns, height: slot.rows, justifyContent: 'flex-end',
     children: [
       Box({ width, flexDirection: 'column', children: lines }),
       Box({ width: size, marginLeft: GAP, flexDirection: 'column', children: sprite }),
