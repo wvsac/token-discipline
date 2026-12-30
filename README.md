@@ -58,7 +58,7 @@ It works along with Claude, and every kind of work has several scenes that take 
 
 ![The mascot comes in with a hat and a coffee, puts a note into its tray, runs through a finish line, becomes Einstein and then a know-it-all, and takes its brain out.](assets/moments.gif)
 
-- Another model is another mind. Fable turns it into Einstein and Opus into a know-it-all with a mortarboard. On the way down to Sonnet it takes its brain out, and with Haiku the head is empty.
+- Switch the model with `/model` and it has another mind for a few seconds. Fable turns it into Einstein and Opus into a know-it-all with a mortarboard. On the way down to Sonnet it takes its brain out, and with Haiku the head is empty. Then it goes back to what it was doing.
 - On weekday mornings the first session of the day opens with a hat, a yawn and a coffee.
 - On weekdays between five and six it tries to slip out of the office, once a day. A key or a click catches it on the stairs or calls it back from home.
 

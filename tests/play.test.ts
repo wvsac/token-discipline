@@ -999,9 +999,9 @@ test('another message in the middle of the work goes into the tray, and the pile
 const switchModel = ($: Engine, from: string, to: string, source = 'picker') => $.classic.PostModelSwitch({ from_model: from, to_model: to, requested_model: null,
   source, context_tokens: 0, prompt_cache_warm: false, cache_ttl: '5m', estimated_cache_write_usd: 0 } as never)
 
-test('another model is another mind', async ($, on) => {
+test('switching the model changes the mind once, and then everything is as it was', async ($, on) => {
   on('classic.PostModelSwitch', () => ({}))
-  const { all, until, wait, rests, clock } = await setup($, on)
+  const { ui, see, all, until, wait, rests, clock } = await setup($, on)
   for (const [from, to, sights] of [
     ['claude-opus-5-6', 'claude-fable-5-2', ['▗▟▓█▓█▓▙▖', 'E = MCP²', 'IT’S RELATIVE.']], ['claude-fable-5-2', 'us.anthropic.claude-opus-5-6-v1:0', ['▀▀▜███▛▀▀', 'ERRATA', 'ACTUALLY|CITATION']],
     ['claude-opus-5-6', 'claude-sonnet-5-6', ['▟▓▙', 'SO MUCH LIGHTER', 'brain drain']], ['claude-sonnet-5-6', 'claude-haiku-5-5', ['[)}][({]', 'HEAD EMPTY.']],
@@ -1014,10 +1014,20 @@ test('another model is another mind', async ($, on) => {
     expect([to, order.every((at, i) => at > (order[i - 1] ?? -1))]).toEqual([to, true])
     await until(rests, 2000)
   }
-  // The same family, a session picked up again or somebody nobody knows.
-  for (const [from, to, source] of [['claude-opus-5-5', 'claude-opus-5-6', 'picker'], ['claude-opus-5-6', 'claude-fable-5-2', 'resume'], ['claude-opus-5-6', 'my-own-model', 'command']] as const) {
+  // In the middle of the work it is over soon, and the work goes on as ever.
+  await ui.redraw({ ...props, isWorking: true })
+  await until(/working/, 500)
+  await switchModel($, 'claude-opus-5-6', 'claude-fable-5-2', 'command')
+  await until(/RELATIVE/, 6000)
+  await until(/working/, 3000)
+  for (let t = 0; t < 8000; t += 200) { await wait(200); expect(await see(/▓|MCP²/)).toBeUndefined() }
+  await ui.redraw(props)
+  await until(rests, 3000)
+  // The same family, somebody nobody knows, or a change that nobody asked for with /model.
+  for (const [from, to, source] of [['claude-opus-5-5', 'claude-opus-5-6', 'picker'], ['claude-opus-5-6', 'my-own-model', 'command'],
+    ['claude-opus-5-6', 'claude-fable-5-2', 'resume'], ['claude-opus-5-6', 'claude-sonnet-5-6', 'auto'], ['claude-opus-5-6', 'claude-haiku-5-5', 'sdk']] as const) {
     await switchModel($, from, to, source)
-    for (let t = 0; t < 1500; t += 100) { await wait(100); expect(await all()).not.toMatch(/▓|▀▀▜|✷/) }
+    for (let t = 0; t < 1500; t += 100) { await wait(100); expect([source, /▓|▀▀▜|✷|▄▄▄▄▖$/m.test(await all())]).toEqual([source, false]) }
   }
 })
 

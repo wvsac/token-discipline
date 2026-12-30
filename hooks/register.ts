@@ -913,9 +913,10 @@ export function register(on: On) {
     return next(e)
   })
 
-  // The picker is still on its way out. Give it a moment.
+  // Once for each /model, typed or picked, and never for a change by itself. The
+  // picker is still on its way out, so give it a moment.
   on('classic.PostModelSwitch', ($, e, next) => {
-    const name = e.source === 'resume' ? undefined : mindShift(e.from_model, e.to_model)
+    const name = ['command', 'picker'].includes(e.source) ? mindShift(e.from_model, e.to_model) : undefined
     if (name) $.clock.after(400, () => perform($, name))
     return next(e)
   })

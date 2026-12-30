@@ -46,19 +46,18 @@ test('thrown it keeps the speed of the hand, turns somersaults and comes back fr
 })
 
 test('whichever way it is thrown, it stays inside the window, never leaps and is home within ten seconds', () => {
+  const faults: unknown[] = [] // thousands of places, so look at them all at once
   for (const x of [0, 30, 90, right]) for (const y of [0, 9, 20]) for (const dx of [-90, -20, 0, 35, 90]) for (const dy of [-18, 0, 12]) {
     const start = { ...grab(home), x, y, goal: { x, y } }
     const path = follow(release(hold(pull(start, { x: Math.max(0, Math.min(right, x + dx)), y: Math.max(0, Math.min(home.y, y + dy)) }), 2)))
-    expect([x, y, dx, dy, path.at(-1)!.stage, path.length < 600]).toEqual([x, y, dx, dy, 'home', true])
+    if (path.at(-1)!.stage !== 'home' || path.length >= 600) faults.push([x, y, dx, dy, path.length])
     for (const [i, now] of path.entries()) {
       const seen = still(now, 0), last = path[i - 1] ?? now
-      expect(seen.rows.map(row => [...row].length)).toEqual([ACTOR, ACTOR, ACTOR])
-      const isInside = seen.x >= 0 && seen.x <= right && seen.y >= 0 && seen.y <= home.y
-      expect([x, y, dx, dy, i, isInside]).toEqual([x, y, dx, dy, i, true])
-      expect(Math.abs(now.x - last.x)).toBeLessThanOrEqual(3)
-      expect(Math.abs(now.y - last.y)).toBeLessThanOrEqual(1.5)
+      if (seen.rows.length !== 3 || seen.rows.some(row => [...row].length !== ACTOR) || seen.x < 0 || seen.x > right || seen.y < 0 || seen.y > home.y
+        || Math.abs(now.x - last.x) > 3 || Math.abs(now.y - last.y) > 1.5) faults.push([x, y, dx, dy, i, now, last])
     }
   }
+  expect(faults).toEqual([])
 })
 
 test('the words of a landing always find room beside it', () => {
