@@ -488,7 +488,7 @@ function treat($: EngineInterface) {
   if (strike || flight || isOut() || act?.name === 'cookie' || catchOut($)) return // one at a time
   grudge = 0
   const on = pose(), isAlms = on.mood === 'idle' && isBegging(on.phase)
-  perform($, 'cookie', ++cookies >= ENOUGH ? nextAct.full() : isAlms ? nextAct.alms() : undefined)
+  perform($, 'cookie', ++cookies >= ENOUGH - 1 ? nextAct.full() : isAlms ? nextAct.alms() : undefined)
   digest($)
 }
 

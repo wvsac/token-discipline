@@ -193,19 +193,33 @@ const boom = /█▀▄ █▀█ █▀█/, slim = /▝▜█████▛�
 
 test('the fifth cookie in a row is one too many, the mascot bursts and comes back from somewhere', async ($, on) => {
   const { see, wait, until, down, move, click, type, hits, rests } = await setup($, on)
+  const pleas: string[] = []
+  // What it says to a cookie before the first bite.
+  const greeting = async () => {
+    let words = ''
+    for (let t = 0; t < 4000; t += 50) {
+      const { text = '' } = await see(/\(.+\)›/) ?? {}
+      if (text.includes('NOM')) return words
+      if (text) words = text
+      await wait(50)
+    }
+  }
   for (let feast = 0; feast < 3; feast++) {
     let last = slim
     for (const belly of [slim, round, round, sagging]) { // plain to see where this is going
       await down('right')
       expect(await see(last)).toBeDefined() // it has to be eaten first
       last = belly
-      await until(/NOM NOM/, 2000)
+      const words = await greeting()
+      if (belly === sagging) pleas.push(words!)
+      else expect(words).toBe('(IS THAT...)›')
       await until(rests, 4000)
       expect(await see(belly)).toBeDefined()
       expect(await see(boom)).toBeUndefined()
     }
     await down('right')
-    await until(/FULL|MORE|STOP/, 3000)
+    pleas.push((await greeting())!)
+    await until(/FULL|NOT ONE|STOP/, 3000)
     await until(boom, 6000)
     // Nobody is there to be whipped, fed, petted or put to work.
     for (let i = 0; i < 5; i++) {
@@ -223,6 +237,9 @@ test('the fifth cookie in a row is one too many, the mascot bursts and comes bac
     await until(rests, 4000)
     expect(await see(slim)).toBeDefined()
   }
+  // The fourth and the fifth are hard to face, each time in other words.
+  expect(new Set(pleas).size).toBe(6)
+  expect(pleas).not.toContain('(IS THAT...)›')
 })
 
 test('all it takes for any number of cookies is some time to digest them', async ($, on) => {
@@ -234,7 +251,7 @@ test('all it takes for any number of cookies is some time to digest them', async
     await clock.advance(20000)
   }
   expect(await see(boom)).toBeUndefined()
-  for (let i = 0; i < 4; i++) { await down('right'); await until(/NOM NOM/, 2000); await until(/▐▛███▜▌/, 4000) }
+  for (let i = 0; i < 4; i++) { await down('right'); await until(/NOM NOM/, 3000); await until(/▐▛███▜▌/, 4000) }
   expect(await see(sagging)).toBeDefined()
   const shapes: string[] = []
   for (let t = 0; t < 90000; t += 1000) {
@@ -250,9 +267,9 @@ test('the end of a turn does not put a burst mascot together again', async ($, o
   const { ui, see, until, wait, down, finish, rests } = await setup($, on)
   await ui.redraw({ ...props, isWorking: true })
   await until(/working/, 500)
-  for (let i = 0; i < 4; i++) { await down('right'); await until(/NOM NOM/, 2500); await until(/working/, 5000) }
+  for (let i = 0; i < 4; i++) { await down('right'); await until(/NOM NOM/, 3500); await until(/working/, 5000) }
   await down('right')
-  await until(boom, 8000)
+  await until(boom, 9000)
   await finish('answer')
   await ui.redraw(props)
   await wait(700)
@@ -1466,7 +1483,7 @@ test('a mascot full of cookies is pressed while the context compacts and comes o
     return { messages: [message] }
   })
   const { clock, see, until, down, rests } = await setup($, on)
-  for (let i = 0; i < 4; i++) { await down('right'); await until(/NOM NOM/, 2000); await until(rests, 4000) }
+  for (let i = 0; i < 4; i++) { await down('right'); await until(/NOM NOM/, 3000); await until(rests, 4000) }
   expect(await see(sagging)).toBeDefined()
   const compaction = $.session.compact({ trigger: 'manual', messages: [message] })
   await until(/compacting/, 1000)
@@ -1817,7 +1834,7 @@ test('grabbing the mascot never raises the whip, letting go without a pull does'
 test('a full mascot is just as full in the hand', async ($, on) => {
   const { until, down, drag, rests } = await setup($, on)
   const { sky } = await openWindow($)
-  for (let i = 0; i < 4; i++) { await down('right'); await until(/NOM NOM/, 2000); await until(rests, 4000) }
+  for (let i = 0; i < 4; i++) { await down('right'); await until(/NOM NOM/, 3000); await until(rests, 4000) }
   await down()
   await drag(10)
   expect(await sky.find({ in: 'flight', type: 'Text', text: /▟███████▙/ })).toBeDefined()
@@ -1827,7 +1844,7 @@ test('a full mascot is just as full in the hand', async ($, on) => {
 test('a mascot in pieces cannot be picked up', async ($, on) => {
   const { until, down, drag, up, rests } = await setup($, on)
   const { place } = await openWindow($)
-  for (let i = 0; i < 4; i++) { await down('right'); await until(/NOM NOM/, 2000); await until(rests, 4000) }
+  for (let i = 0; i < 4; i++) { await down('right'); await until(/NOM NOM/, 3000); await until(rests, 4000) }
   await down('right')
   await until(boom, 9000)
   await down()

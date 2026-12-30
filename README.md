@@ -70,7 +70,7 @@ It works along with Claude, and every kind of work has several scenes that take 
 - When Claude finishes or needs an answer while you are in another window, it calls “yoo-hoo” once and reports when you are back.
 - About one crack in fifteen ends in a long scream. A crack over a cookie or in the middle of petting always does. To use screams of your own, run `node scripts/own-screams.mjs clip.mp4` (needs ffmpeg). They stay in `assets/local`, which git ignores.
 - Six cracks in a row start a strike. A cookie, some petting or a quiet moment ends it.
-- Cookies make it fatter, and the fifth in a row is one too many. It swells up, bursts and comes back from somewhere. With time to digest them it can eat as many as you like.
+- Cookies make it fatter. The fourth in a row gets a groan, and the fifth is one too many. The mascot swells up, bursts and comes back from somewhere. With time to digest them it can eat as many as you like.
 - Leave the window for a few seconds and the cat videos come on. Come back and it was working all along.
 - Every subagent sends a helper on stage, up to four of them.
 - Once a usage limit is 85% spent, it sometimes puts on an old hat and begs for tokens. When the limit resets, it celebrates.

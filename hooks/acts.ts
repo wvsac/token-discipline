@@ -84,23 +84,33 @@ const amnesia = film(['HAVE WE MET?', 'WHO ARE YOU?', 'IS THIS VIM?', 'AM I AN A
   pose(120, '▇█▇', blink), { ...pose(1300, '^v^', smile, bothPaws), bubble: 'OH. HI, BOSS!' },
 ])
 
-const snack = (line: string): Shot[] => [
-  ...Array.from({ length: 18 }, (_, i) => ({ ...(i < 11 ? pose(50, '<█<', lookLeft) : pose(50, 'O█O', ' ▐O███O▌', body, tuck)),
-    props: chocolate(i - 24, 2, i >> 1) })),
-  { ...pose(100, 'O█O', ' ▐O███O▌', body, tuck), props: chocolate(-6, 2, 1) },
-  { ...pose(400, 'O!O', handsUp, body, tuck), props: chocolate(-5, 2), bubble: 'IS THAT...' },
-  { ...pose(200, '^O^', ' ▐^█O█^▌', '▐▜█████▛▘'), props: chocolate(-3, 1) },
-  ...[0, 0, 1, 1, 2, 2].map((bites, i): Shot => ({
-    ...pose(150, i % 2 ? '^o^' : '^-^', i % 2 ? ' ▐^█o█^▌' : ' ▐^█-█^▌', i % 2 ? body : '▗▜█████▛▖'),
-    props: [...chocolate(-3, 1, 0, bites), [-4 + i % 3, 2, '·', DOUGH]], bubble: 'NOM NOM',
-  })),
-  { ...pose(1600, '^v^', cheer), props: [[-2, 1, '♥', PINK]], bubble: line },
+// A cookie is good news, unless there is a plea to be spared.
+const weary = ' ▐°█~█°▌'
+const snack = (line: string, plea = ''): Shot[] => [
+  ...Array.from({ length: 18 }, (_, i) => ({ ...(i < 11 ? pose(50, '<█<', lookLeft) : plea ? pose(50, '°~°', weary) : pose(50, 'O█O', ' ▐O███O▌', body, tuck)),
+    props: chocolate(i - 24, 2, i >> 1), bubble: i < 11 ? '' : plea })),
+  ...(plea ? [
+    { ...pose(700, '°~°', weary), props: chocolate(-6, 2, 1), bubble: plea },
+    { ...pose(700, '-~-', ' ▐-█~█-▌'), props: [...chocolate(-5, 2), [-1, 1, '\'', '#7fb8d8'] as Piece], bubble: plea },
+  ] : [
+    { ...pose(100, 'O█O', ' ▐O███O▌', body, tuck), props: chocolate(-6, 2, 1) },
+    { ...pose(400, 'O!O', handsUp, body, tuck), props: chocolate(-5, 2), bubble: 'IS THAT...' },
+  ]),
+  { ...pose(200, plea ? '>O<' : '^O^', plea ? ' ▐>█O█<▌' : ' ▐^█O█^▌', '▐▜█████▛▘'), props: chocolate(-3, 1) },
+  ...[0, 0, 1, 1, 2, 2].map((bites, i): Shot => {
+    const mouth = i % 2 ? 'o' : '-', [left, right] = plea ? '><' : '^^'
+    return { ...pose(150, left! + mouth + right, ` ▐${left}█${mouth}█${right}▌`, i % 2 ? body : '▗▜█████▛▖'),
+      props: [...chocolate(-3, 1, 0, bites), [-4 + i % 3, 2, '·', DOUGH]], bubble: 'NOM NOM' }
+  }),
+  plea ? { ...pose(1600, '°~°', weary), bubble: line } : { ...pose(1600, '^v^', cheer), props: [[-2, 1, '♥', PINK]], bubble: line },
 ]
 const cookie = film(
-  ['ACCEPT COOKIES!', 'SESSION COOKIE!', 'NO MORE WHIP?', 'CRUMBS.LOG', 'I FORGIVE YOU', 'TASTES LIKE JS'], snack)
+  ['ACCEPT COOKIES!', 'SESSION COOKIE!', 'NO MORE WHIP?', 'CRUMBS.LOG', 'I FORGIVE YOU', 'TASTES LIKE JS'], line => snack(line))
 
-// One cookie too many. It swells up, bursts and leaves two eyes and some crumbs.
-const full = film(['SO FULL...', 'NOT ONE MORE.', 'I MUST STOP.'], snack)
+// The fourth and the fifth cookie in a row.
+const full = film(['AHHH, ANOTHER??', 'UGH, ONE MORE?!', 'OUT OF MEMORY!', 'NO ROOM LEFT...', 'I’M ON A DIET!', 'OKAY, LAST ONE.'],
+  (plea, take) => snack(['SO FULL...', 'NOT ONE MORE.', 'I MUST STOP.'][take % 3]!, plea))
+// That was one too many. It swells up, bursts and leaves two eyes and some crumbs.
 const balloon = (delay: number, size: number, bubble: string): Shot => ({ bubble, ...pose(delay, 'O_O', ...([
   [' ▟O█-█O▙', '▟███████▙', ' 🬂🬆🬆🬂🬊🬊🬂'], ['▗▟█████▙▖', '██O█o█O██', '▝▜█████▛▘'], ['▟███████▙', '██O█O█O██', '▜███████▛'],
 ][size] as Sprite)) })
@@ -302,7 +312,7 @@ const finale = film(['WE MADE IT!', 'WORTH THE WAIT', 'WHAT A RUN!'], line => [
 ])
 
 // For a cookie in the middle of begging, and for the limit that has reset.
-const alms = film(['BLESS YOU!', 'CLOSE ENOUGH.'], snack)
+const alms = film(['BLESS YOU!', 'CLOSE ENOUGH.'], line => snack(line))
 const rich = film(['RICH AGAIN!', 'PAYDAY!', 'TOKENS!!!'], line => [
   { ...pose(350, 'O!O', ' ▐O█o█O▌', body, tuck) },
   ...Array.from({ length: 8 }, (_, i): Shot => ({ ...pose(150, '^o^', i % 2 ? cheer : smile, i % 2 ? body : bothPaws, i % 2 ? feet : tuck),
