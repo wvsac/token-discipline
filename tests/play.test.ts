@@ -1127,6 +1127,7 @@ test('switching the model changes the mind once, and then everything is as it wa
     ['claude-opus-5-6', 'claude-fable-5-2', ['▗▟▓█▓█▓▙▖', 'E = MCP²', 'IT’S RELATIVE.']], ['claude-fable-5-2', 'us.anthropic.claude-opus-5-6-v1:0', ['▀▀▜███▛▀▀', 'ERRATA', 'ACTUALLY|CITATION']],
     ['claude-opus-5-6', 'claude-sonnet-5-6', ['▟▓▙', 'SO MUCH LIGHTER', 'brain drain']], ['claude-sonnet-5-6', 'claude-haiku-5-5', ['[)}][({]', 'HEAD EMPTY.']],
     ['claude-haiku-5-5', 'claude-sonnet-5-6', ['▟▓▙', 'OH. I CAN THINK']],
+    ['claude-opus-5-6', 'claude-opus-5-5', ['▀▀▜███▛▀▀', 'ACTUALLY|CITATION']], // another Opus is another one, too
   ] as const) {
     await switchModel($, from, to)
     let seen = ''
@@ -1144,8 +1145,8 @@ test('switching the model changes the mind once, and then everything is as it wa
   for (let t = 0; t < 8000; t += 200) { await wait(200); expect(await see(/▓|MCP²/)).toBeUndefined() }
   await ui.redraw(props)
   await until(rests, 3000)
-  // The same family, somebody nobody knows, or a change that nobody asked for with /model.
-  for (const [from, to, source] of [['claude-opus-5-5', 'claude-opus-5-6', 'picker'], ['claude-opus-5-6', 'my-own-model', 'command'],
+  // The same one again, somebody nobody knows, or a change that nobody asked for with /model.
+  for (const [from, to, source] of [['claude-opus-5-6', 'claude-opus-5-6', 'picker'], ['claude-opus-5-6', 'my-own-model', 'command'],
     ['claude-opus-5-6', 'claude-fable-5-2', 'resume'], ['claude-opus-5-6', 'claude-sonnet-5-6', 'auto'], ['claude-opus-5-6', 'claude-haiku-5-5', 'sdk']] as const) {
     await switchModel($, from, to, source)
     for (let t = 0; t < 1500; t += 100) { await wait(100); expect([source, /▓|▀▀▜|✷|▄▄▄▄▖$/m.test(await all())]).toEqual([source, false]) }

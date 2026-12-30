@@ -71,6 +71,6 @@ const minds = ['haiku', 'sonnet', 'opus', 'fable'] as const
 export const switches = { haiku, sonnet, recall, opus, fable }
 export function mindShift(from: string, to: string): keyof typeof switches | undefined {
   const [before, now] = [from, to].map(model => minds.findIndex(name => model.toLowerCase().includes(name))) as [number, number]
-  if (now < 0 || now === before) return
+  if (now < 0 || from === to) return
   return minds[now] === 'sonnet' && before === 0 ? 'recall' : minds[now]
 }
