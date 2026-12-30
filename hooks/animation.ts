@@ -159,7 +159,7 @@ export function scene(mood: Mood, phase: number, swing?: Strike, columns = LANE,
   const foldAt = (frame: number) => strike ? Math.min(frame, shot.work ? FRAME_COUNT - frame : 6, 6) : slide ? foldOf({ ...slide, frame }) : 0
   const fold = foldAt(Math.floor(at))
   const work = fold < 6 ? shot.work : undefined
-  const monitor = work ? monitorWidth(foldAt(at)) : 0
+  const monitor = work && columns ? monitorWidth(foldAt(at)) : 0
   const available = height === 1 && columns < 13 ? columns : columns - monitor
   const rope = whipRows(!strike || (work && fold === 0) ? -1 : at, available, height, strike?.cast)
   const quip = hit && !(shot.work && strike.frame >= WHIP_END) ? strike.quip : ''

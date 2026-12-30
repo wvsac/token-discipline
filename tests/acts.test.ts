@@ -4,7 +4,7 @@ import { actShot, cues, reel, stroke, type ActName } from '../hooks/acts.ts'
 import { kinds } from '../hooks/chores.ts'
 import { blink } from '../hooks/sprites.ts'
 import { idleFrame } from '../hooks/idle.ts'
-import { artwork, type Frame } from '../hooks/frame.ts'
+import { artwork, type Frame, type Under } from '../hooks/frame.ts'
 
 const names = Object.keys(cues) as ActName[]
 const looping = ['slack', 'press', 'phone']
@@ -116,11 +116,11 @@ function width(node: unknown): number {
   return ((node as { children?: unknown[] }).children ?? []).reduce<number>((sum, child) => sum + width(child), 0)
 }
 
-test('every row of every scene fills its lane exactly, wide or narrow, so nothing shifts the mascot', () => {
+test('every row of every scene fills its lane exactly, wide, narrow or none at all, so nothing shifts the mascot', () => {
   const view = { rows: 3, silent: false, floating: true } as const
   const faults: unknown[] = []
   const check = (frame: Pick<Frame, 'mood' | 'phase'> & Partial<Frame>) => {
-    for (const columns of [28, 34]) {
+    for (const columns of [10, 28, 34]) {
       const art = artwork(plain, { ...view, columns, ...frame }), lane = columns - 10
       const widths = [...art.lines, ...art.sprite].map(width).join()
       if (widths !== [lane, lane, lane, ACTOR, ACTOR, ACTOR].join()) faults.push([frame, columns, widths])
@@ -151,7 +151,7 @@ test('in front of a message whatever is drawn has the color of its band, and the
   type Node = string | { color?: string, backgroundColor?: string, children?: Node[] }
   const cells = (node: Node): [string, string?][] => typeof node === 'string' ? []
     : node.children?.every(child => typeof child === 'string') ? [[node.children.join(''), node.backgroundColor]] : (node.children ?? []).flatMap(cells)
-  const view = { columns: 34, silent: false, floating: true, bands: [false, true, false] }
+  const view = { columns: 34, silent: false, floating: true, under: [undefined, 'band', undefined] satisfies Under[] }
   for (const scene of [{ mood: 'busy', phase: 4 }, { mood: 'idle', phase: 0 }, { mood: 'phone', phase: cues.phone[0]! + 17 }, { mood: 'read', phase: cues.read[3]! + 6 },
     { mood: 'busy', phase: 4, strike: { ...createStrikePicker()(), frame: 8 } }] as const) {
     const { lines, sprite } = artwork(plain, { rows: 3, ...view, ...scene })
@@ -161,7 +161,7 @@ test('in front of a message whatever is drawn has the color of its band, and the
       else expect([scene.mood, text.trim()]).toEqual([scene.mood, '']) // blank cells show what is under them
     }
   }
-  const { lines, sprite } = artwork(plain, { ...view, rows: 1, bands: [true], mood: 'busy', phase: 4 })
+  const { lines, sprite } = artwork(plain, { ...view, rows: 1, under: ['band'], mood: 'busy', phase: 4 })
   expect([lines[0], sprite[0]].flatMap(row => cells(row as Node)).filter(([text, ground]) => text.trim() && !ground)).toEqual([])
 })
 

@@ -1,33 +1,27 @@
 import type { Beneath, ClientModule } from 'claude-code'
 import { ACTOR, type Look } from './actor.ts'
 import { TICK_MS, later, motion } from './animation.ts'
-import { artwork, GAP, isCompact, type Frame } from './frame.ts'
+import { artwork, GAP, type Frame } from './frame.ts'
 import { GAUGE, depthOf, isMark } from './gauge.ts'
 
-// Find a contiguous gap in the right corner. Prefer all three rows, then
-// a compact face on a single clear row, the same one as before if it can.
-// Never draw over text.
-function layout(columns: number, rows: number, beneath: readonly Beneath[], isDucked: boolean, last?: number) {
-  function gap(top: number, height: number) {
-    const occupied = beneath.filter(b => b.y < top + height && b.y + b.rows > top)
-    let best = { left: 0, top, rows: height, columns: 0 }
-    let run = 0
-    for (let x = columns - 1; x >= 0; x--) {
-      if (occupied.some(b => x < b.x + b.columns && x + 1 > b.x)) run = 0
-      else if (++run > best.columns) best = { left: x, top, rows: height, columns: run }
-    }
-    return best
+// A float of a single row looks for a gap between the words.
+function gap(columns: number, text: readonly Beneath[]) {
+  let best = { left: 0, columns: 0 }, run = 0
+  for (let x = columns - 1; x >= 0; x--) {
+    if (text.some(b => x < b.x + b.columns && x + 1 > b.x)) run = 0
+    else if (++run > best.columns) best = { left: x, columns: run }
   }
-  const full = gap(0, rows)
-  const hasRoom = !isCompact(full.columns, rows)
-  if (hasRoom && !isDucked) return { ...full, hasRoom }
-  let best = gap(last ?? rows - 1, 1)
-  if (last !== undefined && best.columns > 5) return { ...best, hasRoom }
-  for (let top = rows - 1; top >= 0; top--) {
-    const candidate = gap(top, 1)
-    if (candidate.columns > best.columns) best = candidate
-  }
-  return { ...best, hasRoom }
+  return best
+}
+
+// With three rows it stands clear of the text by going down behind the prompt,
+// up to two rows of the three. If the desk would cover the last row even so, it
+// stays away, which adds three. And from text right at its feet nothing helps, so
+// the mascot stands in front of that.
+function squeeze(columns: number, rows: number, room: number, text: readonly Beneath[]) {
+  const foot = (width: number) => Math.max(0, ...text.filter(b => b.x + b.columns > columns - width).map(b => Math.min(rows, Math.ceil(b.y + b.rows))))
+  const own = foot(GAP + ACTOR) % rows, all = room > GAP + ACTOR ? foot(room) : own
+  return all < rows ? all : rows + own
 }
 
 // Petting is a hand going back and forth. Follow it to where it turns.
@@ -39,7 +33,7 @@ function follow(x: number, stroke: Stroke = { edge: x, way: 0, count: 0 }): Stro
   return Math.abs(moved) > 2 ? { edge: x, way, count: stroke.count + 1 } : stroke
 }
 
-type Props = Omit<Frame, 'floating' | 'look' | 'bands'> & { away: boolean, isHeld: boolean, isAway: boolean, isGripped: boolean, isCovered: boolean, sent: boolean }
+type Props = Omit<Frame, 'floating' | 'look' | 'under'> & { room: number, away: boolean, isHeld: boolean, isAway: boolean, isGripped: boolean, isCovered: boolean, sent: boolean }
 type State = {
   look?: Look
   press?: { x: number, y: number }
@@ -48,8 +42,8 @@ type State = {
   depth?: number
   // The host's drawing on show, and how many ticks ago it arrived.
   tween?: { of: string, ticks: number }
-  // Squeezed into one row, which one, and the latest try to stand up again.
-  duck?: { top: number, tries: number, isRising: boolean }
+  // How tightly the text has it squeezed, and the latest try to stand up again.
+  duck?: { tightness: number, tries: number, isRising: boolean }
 }
 
 const pet: ClientModule<Props, State> = (props, surface) => {
@@ -65,28 +59,34 @@ const pet: ClientModule<Props, State> = (props, surface) => {
   const heard = depthOf(surface.beneath, marks, props.rows) ?? (props.isCovered ? surface.state?.depth : undefined)
   const depth = props.isGripped || surface.state?.depth !== undefined ? heard : undefined
   const isText = (b: Beneath) => !isBand(b) && !(depth !== undefined && isMark(b, marks))
-  const slot = layout(props.columns, props.rows, surface.beneath.filter(isText), duck !== undefined, duck?.top)
-  const bands = Array.from({ length: slot.rows }, (_, y) =>
-    surface.beneath.some(b => isBand(b) && b.y <= slot.top + y && b.y + b.rows > slot.top + y))
-  const small = isCompact(slot.columns, slot.rows)
-  const size = small ? (slot.columns < 6 ? 3 : 5) : ACTOR
-  const edge = slot.left + slot.columns - size
+  const text = surface.beneath.filter(isText), small = props.rows < 3
 
   // Text scrolling by takes the room and gives it back several times a
-  // second. Duck at once, but stand up only after a quiet moment.
-  if (props.rows > 2) {
-    if (!slot.hasRoom && (!duck || duck.isRising || duck.top !== slot.top)) {
-      update({ duck: { top: slot.top, tries: duck?.tries ?? 0, isRising: false } })
-    } else if (slot.hasRoom && duck && !duck.isRising) {
-      const tries = duck.tries + 1
-      update({ duck: { ...duck, tries, isRising: true } })
-      const cancel = surface.every(700, () => {
-        cancel()
-        const now = surface.state?.duck
-        if (now?.isRising && now.tries === tries) update({ duck: undefined })
-      })
-    }
+  // second. Go down at once, but come up only after a quiet moment.
+  const wanted = small || !props.room ? 0 : squeeze(props.columns, props.rows, props.room, text)
+  const held = props.room ? duck?.tightness ?? 0 : 0
+  if (duck && !props.room) update({ duck: undefined })
+  else if (wanted > held || duck?.isRising && wanted === held) {
+    update({ duck: { tightness: wanted, tries: duck?.tries ?? 0, isRising: false } })
+  } else if (duck && wanted < held && !duck.isRising) {
+    const tries = duck.tries + 1
+    update({ duck: { ...duck, tries, isRising: true } })
+    const cancel = surface.every(700, () => {
+      cancel()
+      const now = surface.state?.duck
+      if (now?.isRising && now.tries === tries) update({ duck: undefined })
+    })
   }
+  const tightness = Math.max(wanted, held), top = tightness % props.rows
+  const lane = small ? gap(props.columns, text) : tightness < props.rows ? { left: 0, columns: props.columns }
+    : { left: props.columns - GAP - ACTOR, columns: GAP + ACTOR }
+  const rows = Array.from({ length: props.rows - top }, (_, y) => surface.beneath.filter(b => b.y < top + y + 1 && b.y + b.rows > top + y))
+  // The host cuts off what is behind a menu.
+  const isCut = rows.every(row => row.some(b => b.kind === 'interface' && b.x + b.columns > props.columns - ACTOR))
+  const slot = { ...lane, top, rows: rows.length, ...(isCut ? { columns: 0 } : {}) }
+  const under = rows.map(row => row.some(isBand) ? 'band' : row.some(isText) ? 'text' : undefined)
+  const size = small ? (slot.columns < 6 ? 3 : 5) : ACTOR
+  const edge = slot.left + slot.columns - size
 
   // The float keeps hearing a held pointer past its own edges. Count from its
   // bottom right corner, the one the host knows the place of.
@@ -174,12 +174,12 @@ const pet: ClientModule<Props, State> = (props, surface) => {
     })
   }
   const { sprite, width, lines } = artwork(surface.elements, {
-    ...later(props, span && tween?.of === of ? tween.ticks : 0), ...slot, bands, floating: true, look: surface.state?.look,
+    ...later(props, span && tween?.of === of ? tween.ticks : 0), columns: slot.columns, under, floating: true, look: surface.state?.look,
   })
   return Box({ marginLeft: slot.left, marginTop: slot.top, width: slot.columns, height: slot.rows, justifyContent: 'flex-end',
     children: [
-      Box({ width, flexDirection: 'column', children: lines }),
-      Box({ width: size, marginLeft: GAP, flexDirection: 'column', children: sprite }),
+      Box({ width, flexDirection: 'column', children: lines.slice(0, slot.rows) }),
+      Box({ width: size, marginLeft: GAP, flexDirection: 'column', children: sprite.slice(0, slot.rows) }),
     ],
   })
 }

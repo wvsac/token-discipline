@@ -56,6 +56,11 @@ async function setup($: Engine, on: On, { opening = ENTRANCE, isWorking = false,
     }
     throw new Error((typeof sight === 'function' ? 'rest' : sight) + ' never came within ' + limit + ' ms')
   }
+  // The rows it has gone down behind the prompt, and the rows left to see.
+  const stance = async () => {
+    const { marginTop, height } = (await ui.drawn({ in: 'pet' }) as unknown as { props?: { marginTop: number, height: number } }).props ?? {}
+    return { top: marginTop, rows: height }
+  }
   const down = (button: 'left' | 'right' = 'left', x = 29, y = 1) => ui.pointer({ type: 'down', button, x, y })
   const up = (x = 29, y = 1) => ui.pointer({ type: 'up', button: 'left', x, y })
   const click = async () => { await down(); await up() }
@@ -74,7 +79,7 @@ async function setup($: Engine, on: On, { opening = ENTRANCE, isWorking = false,
   const finish = (reason: 'answer' | 'error' | 'aborted', agentId?: string) => $.turn.complete({
     turnId: agentId ?? 'main', reason, agentId, answer: '', durationMs: 42, isAborted: reason === 'aborted',
   })
-  return { clock, ui, hits, clips, rests, see, all, wait, until, down, up, click, move, drag, size, command, type, change, finish }
+  return { clock, ui, hits, clips, rests, stance, see, all, wait, until, down, up, click, move, drag, size, command, type, change, finish }
 }
 
 test('a session opens with the mascot climbing out from behind the prompt, and only once', async ($, on) => {
@@ -284,6 +289,7 @@ test('stroking makes the mascot purr, which fades once the hand stops', async ($
 
 // The faces of a mascot that looks to the left, straight ahead and to the right.
 const left = /▐▜██▛█▌/, ahead = /▐▛███▜▌/, right = /▐█▜██▛▌/
+const arms = /▝▜█████▛▘/
 
 test('a cursor nearby only draws the eyes, wherever it goes and whatever it is up to', async ($, on) => {
   const { ui, see, wait, move, rests } = await setup($, on)
@@ -368,35 +374,136 @@ test('every act hands over to a mascot at rest on lowered paws and a blink', asy
   }
 })
 
-test('text scrolling by makes the mascot duck at once, and stand up only when it is quiet again', async ($, on) => {
-  const { ui, see, wait } = await setup($, on)
+test('text beside the mascot leaves it alone, only a line that ends where it stands sends it down behind the prompt', async ($, on) => {
+  const { ui, see, wait, stance, down, up, hits } = await setup($, on)
+  const line = (columns: number, y = 0) => ui.setBeneath([{ x: 0, y, columns, rows: 1, kind: 'conversation' }])
+  await ui.resize({ columns: 34, rows: 3 })
+  // Three rows to stand in, and the one with the text ends 22 or 10 columns before the edge.
+  for (const y of [0, 1, 2]) for (const columns of [12, 24]) {
+    await line(columns, y)
+    expect([y, columns, await stance()]).toEqual([y, columns, { top: 0, rows: 3 }])
+    expect(await see(/🬀🬀.🬁🬁/u)).toBeDefined()
+  }
+  await line(25)
+  expect(await stance()).toEqual({ top: 1, rows: 2 }) // without its feet
+  expect(await see(ahead)).toBeDefined()
+  expect(await see(arms)).toBeDefined()
+  await down('left', 29, 0) // that is the text, not the mascot
+  await up(29, 0)
+  await wait(cycle)
+  expect(hits).toHaveLength(0)
+  await line(34, 1)
+  expect(await stance()).toEqual({ top: 2, rows: 1 }) // no more than its head
+  expect(await see(ahead)).toBeDefined()
+  expect(await see(arms)).toBeUndefined()
+  // Going down is no help against text in the very last row, so it stands in front.
+  await line(34, 2)
+  await wait(800)
+  expect(await stance()).toEqual({ top: 0, rows: 3 })
+  await down()
+  await up()
+  await wait(cycle)
+  expect(hits).toHaveLength(1)
+})
+
+test('text scrolling by sends the mascot down at once, and it comes up only when it is quiet again', async ($, on) => {
+  const { ui, wait, stance } = await setup($, on)
   const line = (columns: number) => ui.setBeneath([{ x: 0, y: 0, columns, rows: 1, kind: 'conversation' }])
   await ui.resize({ columns: 34, rows: 3 })
-  expect(await see(ahead)).toBeDefined()
-  const small = /█▄█▄█/
+  expect(await stance()).toEqual({ top: 0, rows: 3 })
   for (let i = 0; i < 6; i++) { // long and short lines take turns
     await line(30)
-    expect(await see(small)).toBeDefined()
+    expect(await stance()).toEqual({ top: 1, rows: 2 })
     await wait(100)
     await line(2)
-    expect(await see(small)).toBeDefined()
+    expect(await stance()).toEqual({ top: 1, rows: 2 })
     await wait(200)
   }
   await wait(800)
-  expect(await see(ahead)).toBeDefined()
-  expect(await see(small)).toBeUndefined()
+  expect(await stance()).toEqual({ top: 0, rows: 3 })
 })
 
-test('what you have just sent passes behind the mascot, which steps aside for any other text', async ($, on) => {
-  const { ui, see, wait, until, type, finish } = await setup($, on)
+test('the desk keeps clear of text, and where it has no place the mascot works without it', async ($, on) => {
+  const { ui, see, wait, stance } = await setup($, on)
+  const line = (columns: number, y: number) => ui.setBeneath([{ x: 0, y, columns, rows: 1, kind: 'conversation' }])
+  await ui.resize({ columns: 34, rows: 3 })
+  await ui.redraw({ ...props, isWorking: true })
+  await wait(1000)
+  await line(6, 0)
+  expect(await stance()).toEqual({ top: 0, rows: 3 })
+  await line(12, 0)
+  expect(await stance()).toEqual({ top: 1, rows: 2 })
+  expect(await see(/╭─ working/)).toBeDefined()
+  await line(12, 2) // the line with the spinner, in a narrow window
+  expect(await stance()).toEqual({ top: 0, rows: 3 })
+  expect(await see(/╭─ working/)).toBeUndefined()
+  expect(await see(/⠿/)).toBeDefined()
+  await line(6, 2)
+  expect(await see(/╭─ working/)).toBeUndefined() // not for every word that comes and goes
+  await wait(800)
+  expect(await see(/╭─ working/)).toBeDefined()
+})
+
+test('a scene that lasts a moment is played at full height in front of the text', async ($, on) => {
+  const { ui, see, wait, until, command, stance, click } = await setup($, on)
+  await ui.resize({ columns: 34, rows: 3 })
+  await ui.setBeneath([{ x: 0, y: 0, columns: 34, rows: 1, kind: 'conversation' }])
+  expect(await stance()).toEqual({ top: 1, rows: 2 })
+  await command('cookie')
+  expect(await stance()).toEqual({ top: 0, rows: 3 })
+  await until(/NOM.NOM/, 2000)
+  const row = async (y: number) => {
+    const { children: [lane] } = await ui.drawn({ in: 'pet' }) as unknown as { children: [{ children: { children: { props: object, children: string[] }[] }[] }] }
+    return lane.children[y]!.children.map(({ children }) => children[0]).join('')
+  }
+  expect(await row(0)).toMatch(/^ +\(NOM⠀NOM\)›$/) // the text shows on the left and never through the words
+  expect(await row(1)).toContain('⠀⠀⠀⠀⠀⠀⠀⠀')
+  for (let t = 0; t < 5000 && (await stance()).top === 0; t += 50) await wait(50)
+  expect(await stance()).toEqual({ top: 1, rows: 2 })
+  await click()
+  await wait(100)
+  expect(await stance()).toEqual({ top: 0, rows: 3 })
+  await wait(cycle + 500)
+  expect(await stance()).toEqual({ top: 1, rows: 2 })
+})
+
+test('one scene after the other, the mascot never bobs up and down next to text', async ($, on) => {
+  const { ui, wait, stance, command, finish } = await setup($, on)
+  await ui.resize({ columns: 34, rows: 3 })
+  // Work, the bow at the end of it, a rest and a cookie, beside a line of text and under one.
+  for (const [columns, path] of [[12, [0, 1, 0]], [34, [1, 0, 1]]] as const) {
+    await ui.setBeneath([{ x: 0, y: 0, columns, rows: 1, kind: 'conversation' }])
+    await wait(1500)
+    const tops: number[] = []
+    const watch = async (ms: number) => {
+      for (let t = 0; t < ms; t += 50) {
+        await wait(50)
+        const { top } = await stance()
+        if (top !== tops.at(-1)) tops.push(top!)
+      }
+    }
+    await watch(100)
+    await ui.redraw({ ...props, isWorking: true })
+    await watch(3000)
+    await finish('answer')
+    await ui.redraw(props)
+    await watch(5000)
+    await command('cookie')
+    await watch(7000)
+    expect([columns, tops]).toEqual([columns, path])
+  }
+})
+
+test('what you have just sent passes behind the mascot, whichever row it is in', async ($, on) => {
+  const { ui, see, wait, stance, until, type, finish } = await setup($, on)
   const under = (y: number, columns = 34, rows = 1) => ui.setBeneath([{ x: 0, y, columns, rows, kind: 'conversation' }])
-  const small = /█▄█▄█/, arms = /▝▜█████▛▘/
+  const stands = async () => (await stance()).top === 0
   const enter = () => ($.prompt as typeof $.prompt & { change: EngineCall<'prompt.change'> }).change({ text: '', cursor: 0, origin: { kind: 'clear' } })
   await ui.resize({ columns: 34, rows: 3 })
   await under(1) // an old line of text that happens to end at the very edge
-  expect(await see(small)).toBeDefined()
+  expect(await stance()).toEqual({ top: 2, rows: 1 })
   await enter() // a command, and its echo is painted from edge to edge
-  await until(ahead, 1200)
+  await until(stands, 1200)
   expect((await see(ahead))!.props.backgroundColor).toBeUndefined()
   expect((await see(arms))!.props.backgroundColor).toBe('userMessageBackground') // no holes around the paws
   await type('x', { key: { key: 'x' } })
@@ -404,37 +511,51 @@ test('what you have just sent passes behind the mascot, which steps aside for an
   await under(0, 34, 2)
   await wait(100)
   expect(await see(/copycat/)).toBeDefined()
+  expect(await stands()).toBe(true)
   await wait(3500)
-  await until(ahead, 1200)
   // Scrolled back, there is no telling whose line it is.
   await ui.redraw({ ...props, view: { isScrolledBack: true } })
-  expect(await see(small)).toBeDefined()
+  expect(await stance()).toEqual({ top: 2, rows: 1 })
   await ui.redraw(props)
-  await until(ahead, 1200)
+  await until(stands, 1200)
   await under(1, 33) // shorter than the window, so it is no band
-  expect(await see(small)).toBeDefined()
+  expect(await stance()).toEqual({ top: 2, rows: 1 })
   await ui.setBeneath([])
-  await until(ahead, 1200)
+  await until(stands, 1200)
   // A turn you have stopped leaves your message at the foot, an answer takes its place.
-  for (const [reason, sight] of [['aborted', arms], ['answer', small]] as const) {
+  for (const [reason, top] of [['aborted', 0], ['answer', 2]] as const) {
     await $.turn.start({ turnId: 'main', text: 'hi' })
     await under(1)
     await finish(reason)
     await wait(6000)
-    await until(sight, 1200)
+    expect([reason, (await stance()).top]).toEqual([reason, top])
   }
   await $.turn.start({ turnId: 'next', text: 'hi' }) // a message that has waited in the queue
-  await until(arms, 1200)
-  await ui.setBeneath([{ x: 0, y: 0, columns: 34, rows: 3, kind: 'interface' }])
-  expect(await see(/█/)).toBeUndefined()
+  await until(stands, 1200)
 })
 
-test('squeezed into one row, the face stays in the corner where the pointer looks for it', async ($, on) => {
-  const { ui, see } = await setup($, on)
+test('a menu over its corner hides the mascot, and a part of a menu only a part of it', async ($, on) => {
+  const { ui, see, stance, click, wait, hits } = await setup($, on)
+  const menu = (y: number, rows: number) => ui.setBeneath(Array.from({ length: rows }, (_, i) => ({ x: 0, y: y + i, columns: 34, rows: 1, kind: 'interface' as const })))
   await ui.resize({ columns: 34, rows: 3 })
-  await ui.setBeneath([{ x: 0, y: 0, columns: 33, rows: 2, kind: 'conversation' }])
+  await menu(1, 2) // the host cuts off what is behind it
+  expect(await stance()).toEqual({ top: 0, rows: 3 })
+  await menu(0, 3)
+  expect(await see(/█/)).toBeUndefined()
+  await click()
+  await wait(cycle)
+  expect(hits).toHaveLength(0)
+})
+
+test('a small window has one row for the mascot, and there it looks for a gap', async ($, on) => {
+  const { ui, see } = await setup($, on)
+  await ui.redraw({ ...props, floatRows: 2 })
+  await ui.resize({ columns: 34, rows: 1 })
+  await ui.setBeneath([{ x: 0, y: 0, columns: 20, rows: 1, kind: 'conversation' }])
   expect(await see(/█▄█▄█/)).toBeDefined()
-  expect((await ui.drawn({ in: 'pet' }) as { props: object }).props).toMatchObject({ width: 34, justifyContent: 'flex-end' })
+  expect((await ui.drawn({ in: 'pet' }) as { props: object }).props).toMatchObject({ marginLeft: 20, width: 14, justifyContent: 'flex-end' })
+  await ui.setBeneath([{ x: 0, y: 0, columns: 31, rows: 1, kind: 'conversation' }])
+  expect(await see(/█/)).toBeUndefined()
 })
 
 test('six hits in a row start a picket that ignores the whip until a cookie arrives', async ($, on) => {
@@ -1600,19 +1721,18 @@ test('the mascot flies over the conversation, wherever its last row stands', asy
   }
 })
 
-test('squeezed into one row by a long line, the mascot can still be picked up and is whole in the hand', async ($, on) => {
-  const { ui, see, wait, down, drag, up, hits } = await setup($, on)
+test('down behind the prompt because of a long line, the mascot can still be picked up and is whole in the hand', async ($, on) => {
+  const { ui, wait, stance, down, drag, up, hits } = await setup($, on)
   const { place } = await openWindow($)
-  const text = { x: 0, y: 0, columns: 33, rows: 1, kind: 'conversation' } as const
-  await ui.setBeneath([text])
-  expect(await see(/█▄█▄█/)).toBeDefined()
+  await ui.setBeneath([{ x: 0, y: 1, columns: 33, rows: 1, kind: 'conversation' }])
+  expect(await stance()).toEqual({ top: 2, rows: 1 })
   await down('left', 32, 2)
   await drag(10, -6)
   await wait(900)
   expect(await place()).toEqual([66, 14])
   await up(10, -6)
-  for (let t = 0; t < 6000 && !await see(/█▄█▄█|█▇█▇█/); t += 100) await wait(100)
-  expect(await see(/█▄█▄█|█▇█▇█/)).toBeDefined()
+  for (let t = 0; t < 6000 && (await stance()).top !== 2; t += 100) await wait(100)
+  expect(await stance()).toEqual({ top: 2, rows: 1 })
   expect(hits).toEqual([])
 })
 

@@ -6,6 +6,10 @@ const DECK = '#3e495b'
 const KEYS = '#bfcede'
 const BAND = 'userMessageBackground' // a color of the theme
 export const GAP = 1
+export const WIDE = GAP + 18 + ACTOR // room for the desk
+
+// What a row of a float has behind it, a message of yours or any other text.
+export type Under = 'band' | 'text' | undefined
 
 export type Frame = Extra & {
   columns: number
@@ -15,20 +19,20 @@ export type Frame = Extra & {
   strike?: Strike
   silent: boolean
   floating?: boolean
-  bands?: boolean[] // the rows that have a message of yours behind them
+  under?: Under[]
 }
 type Kit = Pick<Elements['terminal'], 'Box' | 'Text'>
 
 export function isCompact(columns: number, rows: number) {
-  return rows < 3 || columns < GAP + 18 + ACTOR
+  return rows < 3 || columns < WIDE
 }
 
-export function painter({ Box, Text }: Kit, floating = false, ground?: string) {
+export function painter({ Box, Text }: Kit, floating = false, under?: Under) {
   // A glyph brings its own cell along. In front of a band the cell takes the
   // color of the band, and a gap between two words must not show what it says.
-  const text = (value: string, color?: string, backgroundColor = ground) => Text({
+  const text = (value: string, color?: string, backgroundColor = under === 'band' ? BAND : undefined) => Text({
     wrap: 'truncate-end', ...(color ? { color } : { dimColor: true }), ...(backgroundColor ? { backgroundColor } : {}),
-    children: [ground ? value.replaceAll(' ', '⠀') : value],
+    children: [under ? value.replaceAll(' ', '⠀') : value],
   })
   const paint = (row: string) => {
     // Leave the logo's quarter-block cutouts transparent. Only fill the
@@ -53,10 +57,11 @@ export function painter({ Box, Text }: Kit, floating = false, ground?: string) {
 export function artwork(kit: Kit, view: Frame) {
   const { Box, Text } = kit
   const { columns, rows, mood, phase, strike, silent } = view
-  const brushes = [0, 1, 2].map(y => painter(kit, view.floating, view.bands?.[y] ? BAND : undefined))
+  const brushes = [0, 1, 2].map(y => painter(kit, view.floating, view.under?.[y]))
   const clear = painter(kit).text
 
-  const small = isCompact(columns, rows)
+  // A float of three rows is always wide enough, but may have to do without the lane.
+  const small = isCompact(view.floating ? WIDE : columns, rows)
   const size = small ? (columns < 6 ? 3 : 5) : ACTOR
   const width = Math.min(LANE, columns - size - GAP)
   const { actor, rope, caption, bubble, label, compact, work, fold, monitor, props, tint, grip } =
@@ -110,10 +115,10 @@ export function artwork(kit: Kit, view: Frame) {
     let at = 0
     // Spaces pass the mouse through a float. Blank Braille cells keep
     // the approach zone responsive, only in the last 16 free columns and
-    // never over a message.
+    // never over text.
     const skip = (to: number) => {
       const free = Math.max(0, Math.min(to, width - 16) - at)
-      if (to > at) cells.push(clear(' '.repeat(free) + (view.floating && !strike && !view.bands?.[y] ? '⠀' : ' ').repeat(to - at - free)))
+      if (to > at) cells.push(clear(' '.repeat(free) + (view.floating && !strike && !view.under?.[y] ? '⠀' : ' ').repeat(to - at - free)))
     }
     const row = pieces.filter(piece => piece[1] === y && piece[2] && width + piece[0] >= 0).sort((a, b) => a[0] - b[0])
     for (const [x, , value, color, background] of row) {
@@ -131,7 +136,7 @@ export function artwork(kit: Kit, view: Frame) {
   // The moving monitor and the whip share the same fixed-width row.
   const lines = rope.map((row, i) => {
     const { text } = brushes[i]!
-    if (work && !small) {
+    if (work && monitor && !small) {
       const cells = strand(row, width - monitor, i)
       const border = '─'.repeat(monitor - 2)
       if (i === 0) {

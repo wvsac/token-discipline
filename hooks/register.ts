@@ -14,7 +14,7 @@ import { change as edited, defaults, preferences, savePreferences } from './sett
 import { STEP_MS, grab, pull, release, soar, type Flight, type Spot, type Still } from './flight.ts'
 import { GAUGE, mark } from './gauge.ts'
 import { draw } from './view.ts'
-import { GAP, isCompact } from './frame.ts'
+import { GAP, WIDE, isCompact } from './frame.ts'
 import { blink, type Shot } from './sprites.ts'
 
 // Shorter insertions without a key are bursts of typing, not deliveries.
@@ -660,6 +660,13 @@ function scenery() {
     ...(strike ? { strike: { ...strike } } : {}), ...(slide ? { slide } : {}) }
 }
 
+// How many columns of its corner should be free of text. What lasts a moment is
+// worth covering some, and that is every act but the blink between two scenes.
+function room() {
+  if (strike || act && act.name !== 'settle') return 0
+  return slide || !act && pose().mood !== 'idle' ? WIDE : GAP + ACTOR
+}
+
 export function register(on: On) {
   on('session.start', async ($, e, next) => {
     if (!e.isInteractive || e.surface !== 'terminal') return next(e)
@@ -758,7 +765,7 @@ export function register(on: On) {
     return Box({ width: 0, height: 0, children: [
       Box({ position: 'absolute', anchor: 'above', right: 1, width: columns, height: rows, children: [
         Client({ key: 'pet', module: './pet.ts', width: columns, height: rows,
-          props: { columns, rows, away, isHeld: flight?.stage === 'hand' && holder === 'pet', isAway: flight !== undefined, isGripped, isCovered: cover > 0, sent: isSent && !view.isScrolledBack, ...scenery() } }),
+          props: { columns, rows, room: room(), away, isHeld: flight?.stage === 'hand' && holder === 'pet', isAway: flight !== undefined, isGripped, isCovered: cover > 0, sent: isSent && !view.isScrolledBack, ...scenery() } }),
       ] }),
     ] })
   })

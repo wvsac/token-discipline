@@ -69,18 +69,17 @@ test('a left press on the floating mascot and /whip each trigger one synchronize
   expect(hits).toEqual([impact * 2, second + impact])
 })
 
-test('a float yields to conversation text and recovers after clearing or resizing', async ($, on) => {
+test('a float stands in front of text it cannot avoid, and shrinks only with the window', async ($, on) => {
   const { ui, find, hits, clock } = await setup($, on)
   await ui.resize({ columns: 34, rows: 3 })
   await ui.setBeneath([{ x: 0, y: 0, columns: 34, rows: 3, kind: 'conversation' }])
-  expect(await ui.find({ in: 'pet', type: 'Text' })).toBeUndefined()
+  expect(await find(/▝▜█████▛▘/)).toBeDefined()
   await ui.pointer({ type: 'down', button: 'left', x: 33, y: 1 })
   await ui.pointer({ type: 'up', button: 'left', x: 33, y: 1 })
   await clock.advance(impact)
-  expect(hits).toHaveLength(0)
+  expect(hits).toHaveLength(1)
+  await clock.advance(FRAME_COUNT * FRAME_MS)
   await ui.setBeneath([])
-  expect(await find(/▄█▄/)).toBeDefined() // it peeps out first
-  await ui.advance(700)
   expect(await find(/▝▜█████▛▘/)).toBeDefined()
   await ui.redraw({ ...props, floatColumns: 22 })
   expect(await find(/▄█▄/)).toBeDefined()

@@ -80,7 +80,7 @@ It works along with Claude, and every kind of work has several scenes that take 
 - Press Esc to see it freeze.
 - Left alone, it finds something to do. It fishes for bugs, explains them to a rubber duck, builds towers, sings and naps. Every skit gets its turn before any comes round again.
 
-Petting, dragging and right-clicking work in fullscreen only, and everything moves more smoothly there. When the conversation needs its corner, it squeezes into one row. Only the message you have just sent passes behind it. The cat videos and the call need a terminal that reports focus.
+Petting, dragging and right-clicking work in fullscreen only, and everything moves more smoothly there. When a line of text ends right where it stands, it goes down behind the prompt and leaves the line readable. Where that doesn’t help it stands in front, and so it does for every short scene. The cat videos and the call need a terminal that reports focus.
 
 ## Privacy
 
